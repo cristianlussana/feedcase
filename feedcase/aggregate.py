@@ -26,8 +26,8 @@ where `ix` becomes `which(...) > 0` (all TRUE) and is recycled over all stations
 as soon as ONE station of the file has too few values, EVERY station with a
 remaining gap (after gap filling) gets no value (res0 = function without na.rm);
 only if no station fails, stations with 22 or 23 values get the function of their
-valid values. `frac_rule = "casev2"` (default) reproduces this exactly;
-`frac_rule = "per_station"` applies the intended rule.
+valid values. `frac_rule = "per_station"` (default since patch 0003) applies the
+intended rule; `frac_rule = "casev2"` reproduces the R script exactly.
 
 The arithmetic follows R: mean and sum in long double (80-bit, x86-64) in R's order
 (mean with R's second pass), gap filling as stats::filter(c(.5, 0, .5), sides = 2),

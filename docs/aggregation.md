@@ -1,9 +1,15 @@
 # Daily values from hourly files (aggregation)
 
 feedcase reproduces CASE v2's `case_realtime_postproc.R` (called by `CASE.py
-postprocess06|18|00`). Checked on 12 Dec 2026: for 2–3 Dec 2025 (frost, fmi, smhi)
-and 1 Dec 2026 (frost, fmi), all 77 files written by the R script from a frozen copy
-of the CASE v2 hourly files are **byte-identical** to feedcase's output.
+postprocess06|18|00`): same windows, products, gap filling, arithmetic, rounding
+and file format.
+
+Checks on 12 Dec 2026 (2–3 Dec 2025 frost, fmi, smhi; 1 Dec 2026 frost, fmi; R run on
+a frozen copy of the CASE v2 hourly files):
+- with `frac_rule = "casev2"`: all 77 files **byte-identical** to the R output;
+- with `frac_rule = "per_station"` (**default**, decided 12 Dec 2026): the same line
+  for every station CASE v2 writes, plus 200 stations that CASE v2 drops because of
+  its completeness bug (32 977 instead of 32 777 station values, none missing).
 
 ## Windows
 
@@ -57,7 +63,9 @@ recycles it over all stations. So:
 In practice the second case is the usual one (some station always has a poor day),
 so CASE v2 daily values effectively need all 24 hours, single gaps filled.
 `frac_rule = "per_station"` applies the intended rule (each station on its own:
-≥ 22 values). The default is `"casev2"`, so that CASE v3 files equal CASE v2 files.
+≥ 22 values) and is the **default** (decision 12 Dec 2026: same format as CASE v2,
+never fewer stations, more where possible). `"casev2"` reproduces the R files exactly
+(used for the byte-identity check below).
 
 ### Arithmetic
 
@@ -84,8 +92,9 @@ days in `case3_test/agg_ref/in` and ran the R script into `case3_test/agg_ref/rr
 ```bash
 T=/lustre/storeB/project/metkl/senorge2/case/case3_test/agg_ref
 cd ~/projects/r8/feedcase
+sed 's/frac_rule = "per_station"/frac_rule = "casev2"/' config/case_v3_storeB.toml > $T/casev2.toml
 for args in "--from 2025-12-02 --to 2025-12-03" "--from 2026-12-01 --provider frost fmi"; do
-  uv run feedcase aggregate --config config/case_v3_storeB.toml $args \
+  uv run feedcase aggregate --config $T/casev2.toml $args \
     --path "hour01=$T/in/hour01/%Y/%m/%d" --path "day=$T/py/day/%Y/%m/%d" --path "tmp=$T/tmp" > /dev/null
 done
 diff -r $T/rref/day $T/py/day && echo "identical"

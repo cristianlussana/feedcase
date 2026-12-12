@@ -106,6 +106,19 @@ def test_rr_minus_one_and_coordinates_from_first_file(tmp_path):
     assert out[0].line() == "FMI1:fmi;25.5;60.3;NA;3"      # -1 -> 0; 12 x 0.25; first lon
 
 
+def test_per_station_is_default_and_superset(tmp_path):
+    cfg, _ = make_cfg(tmp_path)
+    prod = DailyProduct("fmi", "TA", "max", 18, "TAX", 0.9)
+    _write_window(cfg, "fmi", "TA", 18, {"A": [1.0] * 24, "B": [2.0] * 23 + [None],
+                                         "C": [3.0] * 10 + [None] * 14})
+    assert cfg.frac_rule == "per_station"
+    per = {r.sourceId: r.line() for r in daily_rows(cfg, prod, D)}
+    cfg.frac_rule = "casev2"
+    v2 = {r.sourceId: r.line() for r in daily_rows(cfg, prod, D)}
+    assert set(v2) == {"A"} and set(per) == {"A", "B"}
+    assert all(per[k] == v2[k] for k in v2)        # same lines for every CASE v2 station
+
+
 def test_aggregate_cli_writes_case_v2_names(tmp_path, capsys):
     cfg, p = make_cfg(tmp_path)
     for when in window_hours(D, 18):
@@ -163,11 +176,13 @@ def test_frac_rule_casev2_quirk(tmp_path):
     full = [0.5] * 24
     end_gap = [0.5] * 23 + [None]                  # 23 values, gap at the edge: not fillable
     poor = [0.5] * 10 + [None] * 14                # 10 values: fails the 90 % test
+    cfg.frac_rule = "casev2"
     _write_window(cfg, "frost", "RR_1", 6, {"A": full, "B": end_gap})
     ids = {r.sourceId: r.value for r in daily_rows(cfg, prod, D)}
     assert ids == {"A": "12", "B": "11.5"}         # nobody fails -> B = sum of its 23 values
     (tmp_path / "x").mkdir()
     cfg2, _ = make_cfg(tmp_path / "x")
+    cfg2.frac_rule = "casev2"
     _write_window(cfg2, "frost", "RR_1", 6, {"A": full, "B": end_gap, "C": poor})
     ids = {r.sourceId: r.value for r in daily_rows(cfg2, prod, D)}
     assert ids == {"A": "12"}                      # C fails -> B is dropped too (CASE v2)
@@ -178,7 +193,7 @@ def test_frac_rule_casev2_quirk(tmp_path):
 
 def test_frac_rule_config(tmp_path):
     cfg, p = make_cfg(tmp_path)
-    assert cfg.frac_rule == "casev2"
-    p.write_text(p.read_text().replace('frac_rule = "casev2"', 'frac_rule = "strict"'))
+    assert cfg.frac_rule == "per_station"
+    p.write_text(p.read_text().replace('frac_rule = "per_station"', 'frac_rule = "strict"'))
     with pytest.raises(ConfigError, match="frac_rule"):
         load_config(p)

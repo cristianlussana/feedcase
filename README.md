@@ -21,6 +21,8 @@ Status:
 - **0002** — daily values from hourly files (06to06, 18to18, 00to00), a port of CASE
   v2's `case_realtime_postproc.R`; byte-identical to the R output on the test days
   (see [docs/aggregation.md](docs/aggregation.md)).
+- **0003** — completeness rule per station by default (CASE v2's intended rule): the
+  same values as CASE v2, plus the stations CASE v2 drops by mistake.
 
 Next: FMI and SMHI downloads, Frost v1 download, cycles/SGE, CASE v2/v3 comparison.
 Longer notes are in `docs/`; they will become the GitHub wiki at the end.
@@ -96,7 +98,8 @@ uv run feedcase aggregate --config config/case_v3_storeB.toml --from 2026-12-01 
 ```
 
 Products, windows and rules are those of CASE v2 (`[aggregate]` in the configuration),
-including the CASE v2 completeness rule (`frac_rule = "casev2"`); details and how to
+with the completeness rule applied per station (`frac_rule = "per_station"`, CASE v2's
+intended rule; `"casev2"` reproduces CASE v2's buggy rule exactly); details and how to
 re-check against the R output: [docs/aggregation.md](docs/aggregation.md).
 
 ## Station files

@@ -54,7 +54,7 @@ class Config:
     paths: dict[str, str]
     providers: dict[str, str] = field(default_factory=dict)
     daily: list[DailyProduct] = field(default_factory=list)
-    frac_rule: str = "casev2"
+    frac_rule: str = "per_station"
     source: str = ""
 
     def daily_products(self, provider: str | None = None,
@@ -150,7 +150,7 @@ def load_config(path: str | os.PathLike) -> Config:
     keys = [(d.provider, d.out, d.end_hour) for d in daily]
     if len(keys) != len(set(keys)):
         raise ConfigError(f"{path}: two [aggregate] daily entries write the same file")
-    frac_rule = str(raw.get("aggregate", {}).get("frac_rule", "casev2"))
+    frac_rule = str(raw.get("aggregate", {}).get("frac_rule", "per_station"))
     if frac_rule not in ("casev2", "per_station"):
         raise ConfigError(f"{path}: [aggregate] frac_rule must be 'casev2' or 'per_station'")
     return Config(paths=paths, providers=providers, daily=daily, frac_rule=frac_rule,

@@ -25,6 +25,37 @@ smhi = "smhi_Sweden"
 # MODULE_<provider>_<window>). end_hour 6 -> 06to06 (D-1 07 ... D 06), 18 -> 18to18
 # (D-1 19 ... D 18), 0 -> 00to00 (D 01 ... D+1 00); the file is labelled D.
 # frac: minimum fraction of valid hours (CASE v2: 0.9, i.e. 22 of 24).
+[http]
+# timeouts in seconds; retries for timeouts, 429 and 5xx (wait Retry-After, else backoff)
+timeout_connect = 20
+timeout_read = 600
+retries = 5
+backoff = [30, 60, 120]
+user_agent = "feedcase (MET Norway, CASE v3; senorge2)"
+
+[fmi]
+url = "https://opendata.fmi.fi/wfs"
+bbox = "19.09,59.3,31.59,70.13"
+# station list with elevations (tab separated), the file CASE v2 uses (read only);
+# stations not in it get z from [dem]
+station_list = "/lustre/storeB/project/metkl/senorge2/case/etc/fmi_oper_list_of_stations.html"
+# hours per request of the 10-minute query (FMI allows at most 168)
+max_hours = 24
+# days per request of the daily query (FMI accepts one year)
+max_days = 366
+
+[smhi]
+url = "https://opendata-download-metobs.smhi.se/api/version/1.0"
+# requests in parallel for the per-station queries (latest-day, latest-months)
+parallel = 4
+# quality codes kept (as CASE v2: G, Y and missing)
+quality_ok = ["G", "Y", ""]
+
+[dem]
+# elevation for stations without one (FMI): nearest cell, at most max_km away
+file = "/lustre/storeB/project/metkl/senorge2/geoinfo/meps_gmted2010_1km_topo.nc"
+max_km = 2.0
+
 [aggregate]
 # completeness rule: "per_station" = each station on its own (at least frac x 24 valid
 # values after gap filling), the rule CASE v2 intended; "casev2" = exactly as

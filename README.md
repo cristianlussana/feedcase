@@ -23,8 +23,11 @@ Status:
   (see [docs/aggregation.md](docs/aggregation.md)).
 - **0003** — completeness rule per station by default (CASE v2's intended rule): the
   same values as CASE v2, plus the stations CASE v2 drops by mistake.
+- **0004** — FMI and SMHI downloads, as CASE v2 (hourly; FMI daily; SMHI official
+  daily values, new); FMI byte-identical to CASE v2 on the test hour
+  (see [docs/providers.md](docs/providers.md)).
 
-Next: FMI and SMHI downloads, Frost v1 download, cycles/SGE, CASE v2/v3 comparison.
+Next: Frost v1 download, cycles/SGE, CASE v2/v3 comparison.
 Longer notes are in `docs/`; they will become the GitHub wiki at the end.
 
 ## Terms
@@ -91,6 +94,11 @@ and the provider prefixes. For storeA, copy it to `case_v3_storeA.toml` and chan
 | `tmp` | `{root}/run/tmp` (temporary files, `TMPDIR`) |
 | `log` | `{root}/log/%Y/%m` |
 
+Other sections: `[http]` (timeouts, retries), `[fmi]` (WFS address, bbox, station
+list, request size), `[smhi]` (address, parallel requests, quality codes kept),
+`[dem]` (elevation for FMI stations missing from the station list). A `--path
+root=...` override moves every path under the root (useful for tests and backfills).
+
 ## Daily values from hourly files
 
 ```bash
@@ -101,6 +109,20 @@ Products, windows and rules are those of CASE v2 (`[aggregate]` in the configura
 with the completeness rule applied per station (`frac_rule = "per_station"`, CASE v2's
 intended rule; `"casev2"` reproduces CASE v2's buggy rule exactly); details and how to
 re-check against the R output: [docs/aggregation.md](docs/aggregation.md).
+
+## FMI and SMHI downloads
+
+```bash
+C=config/case_v3_storeB.toml
+uv run feedcase download --config $C --provider fmi  --what hourly --from 2026-12-12T00 --to 2026-12-12T11
+uv run feedcase download --config $C --provider fmi  --what daily  --from 2026-12-10 --to 2026-12-12
+uv run feedcase download --config $C --provider smhi --what hourly                         # latest hour
+uv run feedcase download --config $C --provider smhi --what hourly --period latest-day     # last 24 h
+uv run feedcase download --config $C --provider smhi --what daily  --period latest-day     # official daily
+```
+
+What is downloaded, the time labels and how the files compare with CASE v2:
+[docs/providers.md](docs/providers.md).
 
 ## Station files
 

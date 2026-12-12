@@ -97,3 +97,18 @@ def test_cli_check_config(tmp_path, capsys):
     assert main(["check-config", "--config", str(write_cfg(tmp_path, tmp_path / "r"))]) == 0
     assert "provider frost: frost_Norway" in capsys.readouterr().out
     assert main(["check-config", "--config", str(tmp_path / "nope.toml")]) == 2
+
+
+def test_cli_download_arguments(capsys):
+    from feedcase.cli import main
+    with pytest.raises(SystemExit) as e:
+        main(["download", "--config", str(REPO / "config" / "case_v3_storeB.toml"), "--provider", "fmi", "--what", "hourly"])
+    assert e.value.code == 2
+    assert "FMI downloads need --from" in capsys.readouterr().err
+
+
+def test_root_override_moves_derived_paths():
+    cfg = load_config(REPO / "config" / "case_v3_storeB.toml")
+    cfg.override_paths(["root=/lustre/elsewhere/case_real_v3"])
+    assert cfg.paths["hour01"] == "/lustre/elsewhere/case_real_v3/raw/hour01/%Y/%m/%d"
+    assert cfg.paths["tmp"] == "/lustre/elsewhere/case_real_v3/run/tmp"

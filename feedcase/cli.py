@@ -57,6 +57,67 @@ def cmd_aggregate(args: argparse.Namespace) -> int:
     return 0
 
 
+def _hour(text: str) -> dt.datetime:
+    for fmt in ("%Y-%m-%dT%H", "%Y-%m-%dT%H:%M", "%Y-%m-%dT%H:%M:%S"):
+        try:
+            t = dt.datetime.strptime(text.rstrip("Z"), fmt)
+            return t.replace(minute=0, second=0)
+        except ValueError:
+            pass
+    raise argparse.ArgumentTypeError(f"not an hour (YYYY-MM-DDTHH): {text}")
+
+
+def _print_summary(summary: dict) -> None:
+    for path, (n, stats) in summary.items():
+        print(f"{path}: {n} stations ({stats})")
+    print(f"files: {len(summary)}")
+
+
+def cmd_download(args: argparse.Namespace) -> int:
+    """Download FMI or SMHI data (as CASE v2) and merge them into the CASE v3 files."""
+    from .http import Http
+
+    cfg = load_config(args.config)
+    cfg.override_paths(args.path or [])
+    cfg.setup_tmp()
+    http = Http.from_config(cfg)
+    if args.provider == "fmi":
+        from .providers.fmi import Fmi
+        dem = None
+        demfile = cfg.get("dem", "file")
+        if demfile:
+            from pathlib import Path
+            if Path(demfile).exists():
+                from .dem import Dem
+                dem = Dem(demfile, float(cfg.get("dem", "max_km", 2.0)))
+        fmi = Fmi(cfg, http, dem)
+        if args.what == "hourly":
+            summary = fmi.hourly(_hour(args.date_from), _hour(args.date_to or args.date_from))
+        else:
+            summary = fmi.daily(_date(args.date_from), _date(args.date_to or args.date_from))
+        if fmi.no_elev:
+            print(f"FMI stations not in the station list ({len(fmi.no_elev)}; z from the DEM): "
+                  + " ".join(sorted(fmi.no_elev)))
+    else:
+        from .providers.smhi import Smhi
+        smhi = Smhi(cfg, http)
+        first = _hour(args.date_from) if args.date_from and args.what == "hourly" else None
+        last = _hour(args.date_to) if args.date_to and args.what == "hourly" else None
+        if args.what == "hourly" and args.period == "latest-hour":
+            summary = smhi.latest_hour()
+        elif args.what == "hourly":
+            summary = smhi.hourly_period(args.period, start=first, end=last)
+        else:
+            if args.period == "latest-hour":
+                raise ConfigError("SMHI daily values: use --period latest-day or latest-months")
+            summary = smhi.daily(args.period,
+                                 first=_date(args.date_from) if args.date_from else None,
+                                 last=_date(args.date_to) if args.date_to else None)
+    _print_summary(summary)
+    print(f"requests: {http.requests}, retries: {http.retried}")
+    return 0
+
+
 def main(argv: list[str] | None = None) -> int:
     p = argparse.ArgumentParser(prog="feedcase", description=__doc__)
     p.add_argument("--version", action="version", version=f"feedcase {__version__}")
@@ -76,12 +137,31 @@ def main(argv: list[str] | None = None) -> int:
     a.add_argument("--path", action="append", metavar="KEY=PATTERN",
                    help="override a configured path, e.g. hour01=/x/%%Y/%%m/%%d (repeatable)")
     a.set_defaults(func=cmd_aggregate)
+
+    d = sub.add_parser("download", help="download FMI or SMHI data (as CASE v2)")
+    d.add_argument("--config", required=True, help="TOML configuration file")
+    d.add_argument("--provider", required=True, choices=("fmi", "smhi"))
+    d.add_argument("--what", required=True, choices=("hourly", "daily"))
+    d.add_argument("--from", dest="date_from",
+                   help="FMI: first hour YYYY-MM-DDTHH (hourly) or day (daily); "
+                        "SMHI: optional, only write from this hour/day")
+    d.add_argument("--to", dest="date_to", help="last hour/day (default: --from)")
+    d.add_argument("--period", default="latest-hour",
+                   choices=("latest-hour", "latest-day", "latest-months"), help="SMHI period")
+    d.add_argument("--path", action="append", metavar="KEY=PATTERN",
+                   help="override a configured path (repeatable)")
+    d.set_defaults(func=cmd_download)
     args = p.parse_args(argv)
-    if getattr(args, "date_to", "unset") is None:
+    if args.command == "aggregate" and args.date_to is None:
         args.date_to = args.date_from
+    if args.command == "download" and args.provider == "fmi" and not args.date_from:
+        p.error("FMI downloads need --from")
     try:
         return args.func(args)
     except ConfigError as exc:
+        print(f"ERROR {exc}", file=sys.stderr)
+        return 2
+    except argparse.ArgumentTypeError as exc:
         print(f"ERROR {exc}", file=sys.stderr)
         return 2
 

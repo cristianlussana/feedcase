@@ -56,6 +56,15 @@ class Config:
     daily: list[DailyProduct] = field(default_factory=list)
     frac_rule: str = "per_station"
     source: str = ""
+    sections: dict = field(default_factory=dict)
+
+    def get(self, section: str, key: str, default=None):
+        """A value from another section ([http], [fmi], [smhi], [dem]); in strings
+        `{root}` is replaced by the root path."""
+        value = self.sections.get(section, {}).get(key, default)
+        if isinstance(value, str):
+            value = value.replace("{root}", self.paths["root"])
+        return value
 
     def daily_products(self, provider: str | None = None,
                        end_hour: int | None = None) -> list[DailyProduct]:
@@ -95,6 +104,12 @@ class Config:
             if _is_forbidden(value):
                 raise ConfigError(f"path {key!r} is under a temporary system folder "
                                   f"(never write to /tmp): {value}")
+            if key == "root":
+                # paths derived from the old root move with it
+                old = self.paths["root"].rstrip("/")
+                for k, v in self.paths.items():
+                    if k != "root" and (v == old or v.startswith(old + "/")):
+                        self.paths[k] = value.rstrip("/") + v[len(old):]
             self.paths[key] = value
 
     def setup_tmp(self) -> Path:
@@ -153,5 +168,14 @@ def load_config(path: str | os.PathLike) -> Config:
     frac_rule = str(raw.get("aggregate", {}).get("frac_rule", "per_station"))
     if frac_rule not in ("casev2", "per_station"):
         raise ConfigError(f"{path}: [aggregate] frac_rule must be 'casev2' or 'per_station'")
+    sections = {k: v for k, v in raw.items()
+                if k not in ("paths", "providers", "aggregate") and isinstance(v, dict)}
+    for sec in sections.values():
+        for key, value in sec.items():
+            if isinstance(value, str) and value.startswith(("/", "{root}")):
+                full = value.replace("{root}", root)
+                if _is_forbidden(full):
+                    raise ConfigError(f"{path}: {key!r} is under a temporary system folder "
+                                      f"(never write to /tmp): {full}")
     return Config(paths=paths, providers=providers, daily=daily, frac_rule=frac_rule,
-                  source=str(path))
+                  source=str(path), sections=sections)

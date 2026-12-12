@@ -1,0 +1,51 @@
+# Operations: cycles, cron, SGE, locks, logs
+
+One cron line → one SGE job (`sge/feedcase_cycle.sh`) → one cycle
+(`feedcase cycle <name> --config ...`). CASE v2 starts ~41 jobs per hour; CASE v3 about 5.
+
+| cycle | cron (UTC) | Frost v1 | FMI | SMHI | then |
+|---|---|---|---|---|---|
+| `hourly` | :04 :19 :34 :49 | hours H−2…H, one instant request per hour | hours H−2…H | latest-hour | daily window files of the days touched |
+| `catchup` | 00:40 06:40 12:40 18:40 | the last 72 h, one 24-h interval request per day | the last 72 h | latest-day per active station | daily window files of the days touched |
+| `daily` | 06:25 07:25 09:25 12:25 18:25 20:25 | daily values D−2…D | daily D−3…D | official daily, latest-day (07, 12, 20 UTC runs only) | — |
+| `dailylate` | 00:25 | daily values D−14…D−1 | daily D−14…D−1 | official daily, latest-months | old logs deleted |
+
+H = current hour, D = today (UTC). Spans and hours are in `[cycle]` of the config.
+Expected run times (12 Dec 2026): hourly 4–5 min, catchup 8–10 min, daily ~5 min.
+
+- **Failures**: a provider that fails is logged with its traceback; the others still
+  run; the job exits with 1.
+- **Locks**: `case_real_v3/run/cycle_hourly.lock` (hourly + catchup) and
+  `cycle_daily.lock` (daily + dailylate), so two jobs never merge into the same files
+  at once. A cycle whose lock is held logs "skipped" and stops (the next run or the
+  catch-up covers it). A lock older than `lock_stale_minutes` (75; SGE kills jobs at
+  1 h) is removed.
+- **Logs**: one file per job, `case_real_v3/log/%Y/%m/<start>_<cycle>.log`; one line
+  per job in `case_real_v3/log/summary_%Y%m.txt` (per provider and step: status,
+  requests, retries, files, station lines, seconds); SGE output in
+  `case_real_v3/log/sge`. Files older than `log_keep_days` (90) are deleted by
+  `dailylate`.
+- **Alerts**: a watched provider/element (TA, UU, PR, FF, DD, RR_1) with 0 stations in
+  `alert_runs` (3) hourly runs in a row → one line in
+  `case_real_v3/log/ALERT_%Y%m%d.txt` (and an ERROR in the job log).
+- **SGE**: same options as CASE v2's `case2.sh` (`operational-r8.q`, project
+  NVE-Flom, 5 GB, 1 h); one Frost catch-up day needs ~1.1 GB. `TMPDIR` is
+  `case_real_v3/run/tmp` (never /tmp); `uv run --frozen` (never resolves or downloads
+  packages in a cron run).
+
+## Start on PPI (storeB)
+
+```bash
+cd ~/projects/r8/feedcase
+mkdir -p /lustre/storeB/project/metkl/senorge2/case/case_real_v3/log/sge
+date -u; date                    # cron times are local: check that PPI runs on UTC
+# one manual run of each cycle on a compute node:
+qsub -o /lustre/storeB/project/metkl/senorge2/case/case_real_v3/log/sge -j y sge/feedcase_cycle.sh hourly
+# ... then add sge/crontab_case_v3.txt to klimatop's crontab, next to the CASE v2 block
+```
+
+A repair for a past time: `uv run feedcase cycle catchup --config ... --now 2026-12-10T12`
+(the cycle runs as if it were that hour). For longer gaps use `feedcase download`.
+
+storeA: copy the config to `config/case_v3_storeA.toml` (change `root`), and the cron
+block with `v3cfg`/`v3sge` pointing to storeA.

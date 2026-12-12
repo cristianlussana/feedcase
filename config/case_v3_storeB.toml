@@ -47,6 +47,18 @@ parallel = 4
 # quality codes kept (as CASE v2: G, Y and missing)
 quality_ok = ["G", "Y", ""]
 
+[cycle]
+# feedcase cycle hourly|catchup|daily|dailylate (see docs/operations.md)
+hourly_hours = 3          # hourly: hours H-2..H
+catchup_hours = 72        # catchup: the last 72 hours
+daily_days = 3            # daily: Frost daily D-2..D
+fmi_daily_days = 4        # daily: FMI daily D-3..D
+smhi_daily_hours = [7, 12, 20]   # daily: SMHI official daily only in these runs (UTC)
+late_days = 14            # dailylate: D-14..D-1
+alert_runs = 3            # ALERT after this many hourly runs with 0 stations
+lock_stale_minutes = 75   # a lock older than this is removed (SGE h_rt is 1 h)
+log_keep_days = 90
+
 [frost]
 url = "https://frost-rc.met.no/api/v1"
 # curl config with user = "<client id>:<secret>" (chmod 600, never in the repo)

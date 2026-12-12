@@ -135,6 +135,16 @@ def cmd_download(args: argparse.Namespace) -> int:
     return 0
 
 
+def cmd_cycle(args: argparse.Namespace) -> int:
+    """One operational cycle (cron -> SGE -> here)."""
+    from .cycle import run_cycle
+    cfg = load_config(args.config)
+    cfg.override_paths(args.path or [])
+    cfg.setup_tmp()
+    now = _hour(args.now) if args.now else None
+    return run_cycle(cfg, args.name, now)
+
+
 def _setup_logging() -> None:
     import logging
     logging.basicConfig(level=logging.INFO, stream=sys.stderr,
@@ -175,6 +185,15 @@ def main(argv: list[str] | None = None) -> int:
     d.add_argument("--path", action="append", metavar="KEY=PATTERN",
                    help="override a configured path (repeatable)")
     d.set_defaults(func=cmd_download)
+
+    from .cycle import CYCLES
+    c = sub.add_parser("cycle", help="run one operational cycle (" + ", ".join(CYCLES) + ")")
+    c.add_argument("name", choices=CYCLES)
+    c.add_argument("--config", required=True, help="TOML configuration file")
+    c.add_argument("--now", help="pretend the current time is this hour (YYYY-MM-DDTHH, UTC), for tests and repairs")
+    c.add_argument("--path", action="append", metavar="KEY=PATTERN",
+                   help="override a configured path (repeatable)")
+    c.set_defaults(func=cmd_cycle)
     args = p.parse_args(argv)
     _setup_logging()
     if args.command == "aggregate" and args.date_to is None:

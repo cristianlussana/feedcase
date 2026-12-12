@@ -1,0 +1,186 @@
+"""Cycles: steps and spans, failures, locks, aggregation of touched days, alerts, logs."""
+
+import datetime as dt
+import json
+import os
+import time
+from pathlib import Path
+
+import pytest
+
+from feedcase.config import load_config
+from feedcase.cycle import Busy, Cycle, Lock, days_touched, run_cycle
+from feedcase.names import hourly_path
+from feedcase.stationfile import Row, write_station_file
+
+ROOT = Path(__file__).resolve().parents[1]
+CONFIG = ROOT / "config" / "case_v3_storeB.toml"
+NOW = dt.datetime(2026, 12, 12, 7, 25)
+
+
+@pytest.fixture
+def cfg(tmp_path):
+    c = load_config(CONFIG)
+    c.override_paths([f"root={tmp_path}/case_real_v3"])
+    return c
+
+
+class FakeHttp:
+    requests = 2
+    retried = 1
+
+
+class Fake:
+    """Records calls; writes one hourly TA file per hour asked (to test aggregation)."""
+
+    def __init__(self, cfg, name, calls, fail=False, stations=1):
+        self.cfg, self.name, self.calls, self.fail, self.http = cfg, name, calls, fail, FakeHttp()
+        self.stations = stations
+
+    def _maybe_fail(self):
+        if self.fail:
+            raise RuntimeError(f"{self.name} is down")
+
+    def hourly(self, a, b):
+        self.calls.append((self.name, "hourly", a, b))
+        self._maybe_fail()
+        out, h = {}, a
+        while h <= b:
+            p = hourly_path(self.cfg, self.name, "TA", h)
+            rows = [Row.from_values(f"X{k}", 10, 60, 1, 5.0) for k in range(self.stations)]
+            write_station_file(p, rows)
+            out[str(p)] = (len(rows), None)
+            h += dt.timedelta(hours=1)
+        return out
+
+    def daily(self, *a):
+        self.calls.append((self.name, "daily") + a)
+        self._maybe_fail()
+        return {}
+
+    def latest_hour(self):
+        self.calls.append((self.name, "latest-hour"))
+        return {}
+
+    def hourly_period(self, period):
+        self.calls.append((self.name, period))
+        return {}
+
+
+def factories(calls, failing=(), stations=1):
+    return {n: (lambda cfg, n=n: Fake(cfg, n, calls, n in failing, stations)) for n in ("frost", "fmi", "smhi")}
+
+
+def test_days_touched():
+    h = dt.datetime(2026, 12, 12, 6)
+    assert days_touched([h], 6) == {dt.date(2026, 12, 12)}             # 06to06: D-1 07 .. D 06
+    assert days_touched([h + dt.timedelta(hours=1)], 6) == {dt.date(2026, 12, 13)}
+    assert days_touched([dt.datetime(2026, 12, 12, 0)], 0) == {dt.date(2026, 12, 11)}   # 00to00: D 01 .. D+1 00
+    assert days_touched([dt.datetime(2026, 12, 12, 18)], 18) == {dt.date(2026, 12, 12)}
+
+
+def test_hourly_cycle_steps_and_aggregation(cfg):
+    calls = []
+    rc = Cycle(cfg, "hourly", NOW, factories(calls)).run()
+    assert rc == 0
+    H = dt.datetime(2026, 12, 12, 7)
+    assert ("frost", "hourly", H - dt.timedelta(hours=2), H) in calls
+    assert ("fmi", "hourly", H - dt.timedelta(hours=2), H) in calls
+    assert ("smhi", "latest-hour") in calls
+    # hours 05, 06, 07 touch 06to06 of 12 Dec (05, 06) and 13 Dec (07): window files written
+    # only 3 hours of 24: no window is complete, no daily file
+    assert not list((Path(cfg.paths["root"]) / "raw/day").rglob("*.txt"))
+
+
+def test_catchup_daily_dailylate_spans(cfg):
+    calls = []
+    Cycle(cfg, "catchup", NOW, factories(calls)).run()
+    H = dt.datetime(2026, 12, 12, 7)
+    assert ("frost", "hourly", H - dt.timedelta(hours=71), H) in calls
+    assert ("smhi", "latest-day") in calls
+    calls.clear()
+    Cycle(cfg, "daily", NOW, factories(calls)).run()                    # 07 UTC: SMHI daily too
+    D = dt.date(2026, 12, 12)
+    assert ("frost", "daily", D - dt.timedelta(days=2), D) in calls
+    assert ("fmi", "daily", D - dt.timedelta(days=3), D) in calls
+    assert ("smhi", "daily", "latest-day") in calls
+    calls.clear()
+    Cycle(cfg, "daily", NOW.replace(hour=9), factories(calls)).run()    # 09 UTC: no SMHI daily
+    assert not [c for c in calls if c[0] == "smhi"]
+    calls.clear()
+    Cycle(cfg, "dailylate", NOW.replace(hour=0), factories(calls)).run()
+    assert ("frost", "daily", D - dt.timedelta(days=14), D - dt.timedelta(days=1)) in calls
+    assert ("smhi", "daily", "latest-months") in calls
+
+
+def test_aggregation_of_a_full_window(cfg):
+    calls = []
+    # catch-up over 72 h writes 72 hourly TA files -> complete windows get daily values
+    Cycle(cfg, "catchup", NOW, factories(calls)).run()
+    f = Path(cfg.paths["root"]) / "raw/day/2026/12/11/fmi_Finland_TAMRR_06to06_20261211.txt"
+    assert f.read_text() == "sourceId;lon;lat;z;value\nX0;10;60;1;5\n"
+
+
+def test_failure_does_not_stop_the_others(cfg):
+    calls = []
+    rc = Cycle(cfg, "hourly", NOW, factories(calls, failing=("frost",))).run()
+    assert rc == 1
+    assert [c[0] for c in calls] == ["frost", "fmi", "smhi"]
+
+
+def test_lock_busy_and_stale(cfg):
+    with Lock(cfg, "hourly", 75):
+        with pytest.raises(Busy):
+            with Lock(cfg, "hourly", 75):
+                pass
+        with Lock(cfg, "daily", 75):                 # other group: free
+            pass
+    path = cfg.folder("run") / "cycle_hourly.lock"
+    assert not path.exists()
+    path.write_text("old job\n")
+    old = time.time() - 80 * 60
+    os.utime(path, (old, old))
+    with Lock(cfg, "hourly", 75):                    # stale: removed and taken
+        assert "pid" in path.read_text()
+
+
+def test_run_cycle_log_summary_and_skip(cfg):
+    calls = []
+    rc = run_cycle(cfg, "daily", NOW, factories(calls))
+    root = Path(cfg.paths["root"])
+    assert rc == 0
+    logs = list((root / "log").rglob("*_daily.log"))
+    assert len(logs) == 1 and "cycle daily end, rc=0" in logs[0].read_text()
+    line = (root / "log" / f"summary_{dt.datetime.now(dt.timezone.utc):%Y%m}.txt").read_text()
+    assert " daily rc=0 " in line and "frost[daily 2026-12-10..2026-12-12]=ok/req2/retry1" in line
+    with Lock(cfg, "hourly", 75):
+        assert run_cycle(cfg, "catchup", NOW, factories(calls)) == 0
+    assert "lock]=skipped" in (root / "log" / f"summary_{dt.datetime.now(dt.timezone.utc):%Y%m}.txt").read_text()
+
+
+def test_alert_after_three_empty_runs(cfg):
+    calls = []
+    for k in range(3):
+        Cycle(cfg, "hourly", NOW + dt.timedelta(minutes=15 * k), factories(calls, failing=("fmi",))).run()
+    alert = Path(cfg.paths["root"]) / "log" / "ALERT_20261212.txt"
+    text = alert.read_text()
+    assert "fmi TA: 0 stations in the last 3 hourly runs" in text
+    assert "frost TA" not in text                    # frost wrote TA files
+    assert "frost UU" in text                         # (the fake writes only TA)
+
+
+def test_clean_logs(cfg):
+    root = Path(cfg.paths["root"]) / "log" / "2026" / "08"
+    root.mkdir(parents=True)
+    old = root / "x.log"
+    old.write_text("x")
+    t = time.time() - 100 * 86400
+    os.utime(old, (t, t))
+    Cycle(cfg, "dailylate", NOW, factories([])).clean_logs()
+    assert not old.exists() and not root.exists()
+
+
+def test_cli_cycle_unknown_name():
+    from feedcase.cli import main
+    with pytest.raises(SystemExit):
+        main(["cycle", "weekly", "--config", str(CONFIG)])

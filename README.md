@@ -32,8 +32,11 @@ Status:
 - **0006** — Frost v1 daily values only from sources that reproduce CASE v2 (new:
   TAX/TAN from 10-minute extremes; no TAM/TAX/TAN from hourly files); catch-up asks
   whole days instead of single hours; progress lines.
+- **0007** — operational cycles (`feedcase cycle hourly|catchup|daily|dailylate`),
+  locks, job logs, summary lines, alerts, SGE wrapper and cron lines, see
+  [docs/operations.md](docs/operations.md).
 
-Next: cycles/SGE (locks, logs, cron), CASE v2/v3 comparison, monthly files, SMHI 2026 fill.
+Next: CASE v2/v3 comparison (`feedcase compare`), monthly files, SMHI 2026 fill.
 Longer notes are in `docs/`; they will become the GitHub wiki at the end.
 
 ## Terms
@@ -132,6 +135,15 @@ uv run feedcase download --config $C --provider smhi --what daily  --period late
 What is downloaded, the time labels and how the files compare with CASE v2:
 [docs/frost.md](docs/frost.md), [docs/providers.md](docs/providers.md). Frost v1
 needs the credentials file `[frost] credentials` (`user = "<client id>:"`, chmod 600).
+
+## Operations
+
+```bash
+uv run feedcase cycle hourly --config config/case_v3_storeB.toml     # what cron runs (via SGE)
+```
+
+Cycles, cron lines (`sge/crontab_case_v3.txt`), SGE wrapper (`sge/feedcase_cycle.sh`),
+locks, logs and alerts: [docs/operations.md](docs/operations.md).
 
 ## Station files
 

@@ -1,0 +1,317 @@
+"""Operational cycles: one cron line -> one SGE job -> `feedcase cycle <name>`.
+
+| cycle | Frost v1 | FMI | SMHI | then |
+|---|---|---|---|---|
+| hourly | hours H-2..H (instant requests) | hours H-2..H | latest-hour | aggregate the days touched |
+| catchup | the last 72 h (24-h interval requests) | the last 72 h | latest-day per station | aggregate |
+| daily | daily D-2..D | daily D-3..D | official daily, latest-day (at 07, 12, 20 UTC) | — |
+| dailylate | daily D-14..D-1 | daily D-14..D-1 | official daily, latest-months | delete old logs |
+
+H = the current hour (UTC), D = today (UTC). A provider that fails does not stop the
+others; the job exits with 1 if any step failed. Two lock groups (hourly+catchup,
+daily+dailylate): a cycle whose group is busy logs "skipped" and stops; a lock older
+than `lock_stale_minutes` (job killed) is removed.
+"""
+
+from __future__ import annotations
+
+import datetime as dt
+import json
+import logging
+import os
+import socket
+import time
+from pathlib import Path
+
+from .aggregate import aggregate_day, window_hours
+from .config import Config, ConfigError
+from .http import Http
+
+log = logging.getLogger("feedcase.cycle")
+
+CYCLES = ("hourly", "catchup", "daily", "dailylate")
+LOCK_GROUP = {"hourly": "hourly", "catchup": "hourly", "daily": "daily", "dailylate": "daily"}
+# elements watched for the ALERT file (0 stations in `alert_runs` hourly runs in a row)
+WATCH = {"frost": ("TA", "UU", "PR", "FF", "DD", "RR_1"),
+         "fmi": ("TA", "UU", "PR", "FF", "DD", "RR_1"),
+         "smhi": ("TA", "UU", "PR", "FF", "DD", "RR_1")}
+
+
+class Busy(RuntimeError):
+    pass
+
+
+# ----------------------------------------------------------------- lock
+class Lock:
+    def __init__(self, cfg: Config, group: str, stale_minutes: float):
+        self.path = cfg.folder("run") / f"cycle_{group}.lock"
+        self.stale = stale_minutes * 60
+
+    def __enter__(self):
+        self.path.parent.mkdir(parents=True, exist_ok=True)
+        info = json.dumps({"host": socket.gethostname(), "pid": os.getpid(),
+                           "start": dt.datetime.now(dt.timezone.utc).isoformat(timespec="seconds"),
+                           "job": os.environ.get("JOB_ID", "")})
+        for attempt in range(2):
+            try:
+                fd = os.open(self.path, os.O_CREAT | os.O_EXCL | os.O_WRONLY, 0o644)
+            except FileExistsError:
+                age = time.time() - self.path.stat().st_mtime
+                if age > self.stale and attempt == 0:
+                    log.warning("stale lock %s (%.0f min old: %s) removed", self.path, age / 60,
+                                self.path.read_text().strip())
+                    self.path.unlink(missing_ok=True)
+                    continue
+                raise Busy(f"{self.path} held: {self.path.read_text().strip()}")
+            with os.fdopen(fd, "w") as f:
+                f.write(info + "\n")
+            return self
+        raise Busy(str(self.path))
+
+    def __exit__(self, *exc):
+        self.path.unlink(missing_ok=True)
+
+
+# ----------------------------------------------------------------- providers
+def make_http(cfg: Config, provider: str) -> Http:
+    auth = None
+    if provider == "frost":
+        from .providers.frost import FrostError, read_credentials
+        cred = cfg.get("frost", "credentials")
+        try:
+            auth = read_credentials(cred)
+        except (OSError, FrostError) as exc:
+            raise ConfigError(f"Frost v1 credentials ({cred}): {exc}") from exc
+    return Http.from_config(cfg, auth=auth)
+
+
+def make_fmi(cfg: Config, http: Http):
+    from .providers.fmi import Fmi
+    dem = None
+    demfile = cfg.get("dem", "file")
+    if demfile and Path(demfile).exists():
+        from .dem import Dem
+        dem = Dem(demfile, float(cfg.get("dem", "max_km", 2.0)))
+    return Fmi(cfg, http, dem)
+
+
+# ----------------------------------------------------------------- aggregation
+def days_touched(hours, end_hour: int) -> set[dt.date]:
+    """Days whose window (end_hour) contains one of the hours."""
+    out = set()
+    for h in hours:
+        for d in (h.date() - dt.timedelta(days=1), h.date(), h.date() + dt.timedelta(days=1)):
+            if h in window_hours(d, end_hour):
+                out.add(d)
+    return out
+
+
+def aggregate_hours(cfg: Config, provider: str, hours) -> int:
+    n = 0
+    for prod in cfg.daily_products(provider):
+        for d in sorted(days_touched(hours, prod.end_hour)):
+            aggregate_day(cfg, prod, d)
+            n += 1
+    return n
+
+
+# ----------------------------------------------------------------- cycle
+class Cycle:
+    def __init__(self, cfg: Config, name: str, now: dt.datetime | None = None, factories=None):
+        if name not in CYCLES:
+            raise ConfigError(f"unknown cycle {name!r} (one of {', '.join(CYCLES)})")
+        self.cfg = cfg
+        self.name = name
+        now = now or dt.datetime.now(dt.timezone.utc).replace(tzinfo=None)
+        self.now = now
+        self.H = now.replace(minute=0, second=0, microsecond=0)
+        self.D = now.date()
+        self.opt = lambda key, default: cfg.get("cycle", key, default)
+        # factories(provider, cfg) -> provider object (tests replace them)
+        self.factories = factories or {}
+        self.results = []          # (provider, step, status, requests, retries, files, stations, seconds)
+
+    def provider(self, name: str):
+        if name in self.factories:
+            return self.factories[name](self.cfg)
+        http = make_http(self.cfg, name)
+        if name == "frost":
+            from .providers.frost import Frost
+            return Frost(self.cfg, http)
+        if name == "fmi":
+            return make_fmi(self.cfg, http)
+        from .providers.smhi import Smhi
+        return Smhi(self.cfg, http)
+
+    def step(self, provider: str, label: str, fn) -> dict:
+        t0 = time.monotonic()
+        obj = None
+        try:
+            obj = self.provider(provider)
+            summary = fn(obj) or {}
+            status = "ok"
+        except Exception as exc:                       # one provider must not stop the others
+            log.exception("%s %s %s failed: %s", self.name, provider, label, exc)
+            summary, status = {}, "FAIL"
+        http = getattr(obj, "http", None)
+        req = getattr(http, "requests", 0) if http else 0
+        ret = getattr(http, "retried", 0) if http else 0
+        stations = sum(n for n, _ in summary.values())
+        self.results.append((provider, label, status, req, ret, len(summary), stations,
+                             round(time.monotonic() - t0)))
+        log.info("%s %s %s: %s, %d requests, %d retries, %d files, %d station lines, %.0f s",
+                 self.name, provider, label, status, req, ret, len(summary), stations,
+                 time.monotonic() - t0)
+        return summary
+
+    # ------------------------------------------------------------- cycles
+    def run(self) -> int:
+        getattr(self, f"run_{self.name}")()
+        return 1 if any(r[2] != "ok" for r in self.results) else 0
+
+    def _hours(self, n: int):
+        return [self.H - dt.timedelta(hours=k) for k in range(n - 1, -1, -1)]
+
+    def _hourly(self, nh: int, smhi_period: str):
+        hours = self._hours(nh)
+        a, b = hours[0], hours[-1]
+        out = {}
+        out["frost"] = self.step("frost", f"hourly {a:%Y-%m-%dT%H}..{b:%Y-%m-%dT%H}",
+                                 lambda p: p.hourly(a, b))
+        out["fmi"] = self.step("fmi", f"hourly {a:%Y-%m-%dT%H}..{b:%Y-%m-%dT%H}",
+                               lambda p: p.hourly(a, b))
+        if smhi_period == "latest-hour":
+            out["smhi"] = self.step("smhi", "latest-hour", lambda p: p.latest_hour())
+        else:
+            out["smhi"] = self.step("smhi", smhi_period, lambda p: p.hourly_period(smhi_period))
+        for prov, summary in out.items():
+            touched = {self._hour_of(path) for path in summary} - {None}
+            t0 = time.monotonic()
+            try:
+                n = aggregate_hours(self.cfg, prov, touched)
+                log.info("%s %s aggregation: %d product-days (%.0f s)", self.name, prov, n,
+                         time.monotonic() - t0)
+            except Exception as exc:
+                log.exception("%s %s aggregation failed: %s", self.name, prov, exc)
+                self.results.append((prov, "aggregation", "FAIL", 0, 0, 0, 0, 0))
+        return out
+
+    @staticmethod
+    def _hour_of(path: str):
+        stem = Path(path).stem
+        try:
+            return dt.datetime.strptime(stem[-10:], "%Y%m%d%H")
+        except ValueError:
+            return None
+
+    def run_hourly(self):
+        out = self._hourly(int(self.opt("hourly_hours", 3)), "latest-hour")
+        self.alerts(out)
+
+    def run_catchup(self):
+        self._hourly(int(self.opt("catchup_hours", 72)), "latest-day")
+
+    def _daily(self, frost_days: tuple[int, int], fmi_days: tuple[int, int], smhi_period):
+        f0, f1 = (self.D - dt.timedelta(days=k) for k in frost_days)
+        m0, m1 = (self.D - dt.timedelta(days=k) for k in fmi_days)
+        self.step("frost", f"daily {f0}..{f1}", lambda p: p.daily(f0, f1))
+        self.step("fmi", f"daily {m0}..{m1}", lambda p: p.daily(m0, m1))
+        if smhi_period:
+            self.step("smhi", f"daily {smhi_period}", lambda p: p.daily(smhi_period))
+
+    def run_daily(self):
+        smhi = "latest-day" if self.H.hour in self.opt("smhi_daily_hours", [7, 12, 20]) else None
+        self._daily((int(self.opt("daily_days", 3)) - 1, 0), (int(self.opt("fmi_daily_days", 4)) - 1, 0), smhi)
+
+    def run_dailylate(self):
+        n = int(self.opt("late_days", 14))
+        self._daily((n, 1), (n, 1), "latest-months")
+        self.clean_logs()
+
+    # ------------------------------------------------------------- housekeeping
+    def alerts(self, out: dict):
+        """0 stations for a watched provider/element in `alert_runs` hourly runs in a row
+        -> one line in log/ALERT_%Y%m%d.txt."""
+        state_file = self.cfg.folder("run") / "hourly_counts.json"
+        try:
+            state = json.loads(state_file.read_text())
+        except (OSError, ValueError):
+            state = {}
+        runs = int(self.opt("alert_runs", 3))
+        lines = []
+        for prov, codes in WATCH.items():
+            summary = out.get(prov, {})
+            for code in codes:
+                n = sum(v[0] for k, v in summary.items()
+                        if Path(k).name.startswith(f"{self.cfg.prefix(prov)}_{code}_20"))
+                hist = (state.get(f"{prov}:{code}", []) + [n])[-runs:]
+                state[f"{prov}:{code}"] = hist
+                if len(hist) == runs and not any(hist):
+                    lines.append(f"{self.now:%Y-%m-%dT%H:%M} {prov} {code}: 0 stations in the last {runs} hourly runs\n")
+        state_file.parent.mkdir(parents=True, exist_ok=True)
+        tmp = state_file.with_suffix(".part")
+        tmp.write_text(json.dumps(state))
+        os.replace(tmp, state_file)
+        if lines:
+            alert = Path(self.cfg.paths["root"]) / "log" / f"ALERT_{self.now:%Y%m%d}.txt"
+            alert.parent.mkdir(parents=True, exist_ok=True)
+            with open(alert, "a") as f:
+                f.writelines(lines)
+            for l in lines:
+                log.error("ALERT %s", l.strip())
+
+    def clean_logs(self):
+        keep = float(self.opt("log_keep_days", 90))
+        root = Path(self.cfg.paths["root"]) / "log"
+        limit = time.time() - keep * 86400
+        n = 0
+        for p in root.rglob("*"):
+            if p.is_file() and p.stat().st_mtime < limit:
+                p.unlink()
+                n += 1
+        for p in sorted((q for q in root.rglob("*") if q.is_dir()), reverse=True):
+            try:
+                p.rmdir()
+            except OSError:
+                pass
+        log.info("logs older than %.0f days removed: %d files", keep, n)
+
+    def summary_line(self, start: dt.datetime, end: dt.datetime, rc: int) -> str:
+        parts = [f"{start:%Y-%m-%dT%H:%M:%S}", f"{end:%Y-%m-%dT%H:%M:%S}", self.name, f"rc={rc}"]
+        for prov, label, status, req, ret, nf, ns, sec in self.results:
+            parts.append(f"{prov}[{label}]={status}/req{req}/retry{ret}/files{nf}/lines{ns}/{sec}s")
+        return " ".join(parts) + "\n"
+
+
+def run_cycle(cfg: Config, name: str, now: dt.datetime | None = None, factories=None) -> int:
+    """Lock, log file, the cycle, summary line. Returns the exit code."""
+    start = dt.datetime.now(dt.timezone.utc).replace(tzinfo=None)
+    logdir = cfg.folder("log", start)
+    logdir.mkdir(parents=True, exist_ok=True)
+    handler = logging.FileHandler(logdir / f"{start:%Y%m%dT%H%M%S}_{name}.log")
+    handler.setFormatter(logging.Formatter("%(asctime)s %(levelname)s %(name)s: %(message)s",
+                                           "%Y-%m-%dT%H:%M:%S"))
+    root = logging.getLogger()
+    root.addHandler(handler)
+    if root.level > logging.INFO or root.level == logging.NOTSET:
+        root.setLevel(logging.INFO)
+    cyc = Cycle(cfg, name, now, factories)
+    try:
+        try:
+            with Lock(cfg, LOCK_GROUP[name], float(cfg.get("cycle", "lock_stale_minutes", 75))):
+                log.info("cycle %s start (H=%s, job %s on %s)", name, cyc.H.strftime("%Y-%m-%dT%H"),
+                         os.environ.get("JOB_ID", "-"), socket.gethostname())
+                rc = cyc.run()
+        except Busy as exc:
+            log.warning("cycle %s skipped: %s", name, exc)
+            rc = 0
+            cyc.results.append(("-", "lock", "skipped", 0, 0, 0, 0, 0))
+        end = dt.datetime.now(dt.timezone.utc).replace(tzinfo=None)
+        summary = Path(cfg.paths["root"]) / "log" / f"summary_{start:%Y%m}.txt"
+        with open(summary, "a") as f:
+            f.write(cyc.summary_line(start, end, rc))
+        log.info("cycle %s end, rc=%d (%.0f s)", name, rc, (end - start).total_seconds())
+        return rc
+    finally:
+        root.removeHandler(handler)
+        handler.close()

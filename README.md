@@ -29,6 +29,9 @@ Status:
 - **0005** — Frost v1 download (hourly, daily; ranked then base; values rounded to the
   CASE v2 decimals; RR_1 from 10-minute values; TAN/TAX from 12-hour values; TAMRR and
   fallbacks from hourly files), see [docs/frost.md](docs/frost.md).
+- **0006** — Frost v1 daily values only from sources that reproduce CASE v2 (new:
+  TAX/TAN from 10-minute extremes; no TAM/TAX/TAN from hourly files); catch-up asks
+  whole days instead of single hours; progress lines.
 
 Next: cycles/SGE (locks, logs, cron), CASE v2/v3 comparison, monthly files, SMHI 2026 fill.
 Longer notes are in `docs/`; they will become the GitHub wiki at the end.
@@ -118,7 +121,7 @@ re-check against the R output: [docs/aggregation.md](docs/aggregation.md).
 ```bash
 C=config/case_v3_storeB.toml
 uv run feedcase download --config $C --provider frost --what hourly --from 2026-12-12T00 --to 2026-12-12T11
-uv run feedcase download --config $C --provider frost --what daily  --from 2026-12-11   # after the hourly files
+uv run feedcase download --config $C --provider frost --what daily  --from 2026-12-11   # TAMRR needs the hourly files
 uv run feedcase download --config $C --provider fmi  --what hourly --from 2026-12-12T00 --to 2026-12-12T11
 uv run feedcase download --config $C --provider fmi  --what daily  --from 2026-12-10 --to 2026-12-12
 uv run feedcase download --config $C --provider smhi --what hourly                         # latest hour

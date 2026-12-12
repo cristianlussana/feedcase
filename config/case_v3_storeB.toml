@@ -58,6 +58,10 @@ qualitycodes = [0, 1, 2, 5, 6, -1]
 # ranked first; stations that ranked drops come from base (both endpoints asked)
 endpoints = ["ranked", "base"]
 # base series priority when a station has several (typeid, sign ignored)
+# hourly downloads: up to instant_max_hours hours one instant request per hour;
+# longer spans (catch-up) one request per chunk_hours hours (Frost v1: <= 24 h)
+instant_max_hours = 6
+chunk_hours = 24
 base_typeids = [501, 502, 503, 504, 506, 508, 510, 538, 330, 342, 316, 311, 305, 302, 507, 4, 11, 22]
 
 [dem]

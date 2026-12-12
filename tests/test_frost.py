@@ -33,6 +33,9 @@ def route(url, p):
     el, t = p["elementids"], p["time"]
     assert p["levels"] == p["sensors"] == p["qualitycodes"] == "all" and p["incobs"] == "true"
     assert "itemlimit" not in p and p["polygon"].startswith("[{")
+    if "air_temperature PT10M" in el:
+        assert t == "2026-11-30T18:00:00Z/2026-12-01T18:10:00Z"
+        return FakeResponse(404, "")
     if "PT10M" in el:
         assert t == "2026-12-01T11:10:00Z/2026-12-01T12:10:00Z"
         return reply("h_pt10m" if ep == "ranked" else "hb_pt10m")
@@ -143,25 +146,81 @@ def test_daily_vs_casev2(cfg):
     assert vd == {"METSN26852:0", "METSN55820:0"}                  # 1.8 vs 23.2, 8.9 vs 7.9
 
 
-def test_daily_fallbacks_from_hourly_files(cfg):
-    """TAX/TAN from TAX_1/TAN_1 (19 -> 18), TAMRR and TAM from hourly TA, when Frost v1
-    has no daily value for the station."""
-    for k in range(24):
-        t = dt.datetime(2026, 11, 30, 7) + dt.timedelta(hours=k)          # 30 Nov 07 .. 1 Dec 06
+def series(stationid, element, points, typeid=510, res="PT10M"):
+    return {"header": {"id": {"stationid": stationid, "sensor": 0, "level": 200, "typeid": typeid},
+                       "extra": {"element": {"id": element}, "timeseries": {"timeresolution": res},
+                                 "station": {"location": [{"from": "2000-01-01T00:00:00Z",
+                                                           "to": "9999-01-01T00:00:00Z",
+                                                           "value": {"longitude": "10.5", "latitude": "60.25",
+                                                                     "elevation(masl/hs)": "321"}}]}}},
+            "observations": [{"time": t, "body": {"value": v, "qualitycode": 0}} for t, v in points]}
+
+
+def test_daily_tax_tan_from_10_minute_extremes(cfg):
+    """Stations without 12-hour values (road weather stations): TAX/TAN = max/min of the
+    10-minute extremes over D-1 18:00 < t <= D 18:00, at least 130 of 144 values."""
+    t0 = dt.datetime(2026, 11, 30, 18)
+    steps = [t0 + dt.timedelta(minutes=10 * k) for k in range(146)]      # 18:00 .. 18:10 next day
+    stamp = lambda t: t.strftime("%Y-%m-%dT%H:%M:%SZ")
+    # station 1: full day; the 18:00 value of 30 Nov (outside) is the largest/smallest
+    mx1 = [(stamp(t), 30.0 if k == 0 else 5.0 + (k == 144) * 2.04) for k, t in enumerate(steps)]
+    mn1 = [(stamp(t), -30.0 if k == 0 else -1.0 - (k == 100) * 3.25) for k, t in enumerate(steps)]
+    # station 2: only 100 values -> nothing
+    mx2 = [(stamp(t), 1.0) for t in steps[1:101]]
+    ts = [series(1, "max(air_temperature PT10M)", mx1), series(1, "min(air_temperature PT10M)", mn1),
+          series(2, "max(air_temperature PT10M)", mx2)]
+
+    def route10(url, p):
+        if "air_temperature PT10M" in p["elementids"] and "/obs/base/" in url:
+            assert p["time"] == "2026-11-30T18:00:00Z/2026-12-01T18:10:00Z"
+            return FakeResponse(200, json.dumps({"data": {"tseries": ts}}))
+        return FakeResponse(404, "")
+
+    Frost(cfg, FakeHttp(route10)).daily(D1, D1)
+    new = files(cfg, "day")
+    assert new["frost_Norway_TAX_20261201.txt"]["METSN1:0"].line() == "METSN1:0;10.5;60.25;321;7"
+    assert new["frost_Norway_TAN_20261201.txt"]["METSN1:0"].value == "-4.3"
+    assert "METSN2:0" not in new["frost_Norway_TAX_20261201.txt"]
+
+
+def test_daily_tamrr_from_hourly_files_and_no_other_fallback(cfg):
+    """TAMRR = mean of hourly TA D-1 07..D 06; TAM/TAX/TAN are never computed from
+    hourly files (CASE v2's are not hourly aggregates)."""
+    for k in range(48):
+        t = dt.datetime(2026, 11, 30, 7) + dt.timedelta(hours=k)
         for code, v in (("TA", 1.0 + k), ("TAX_1", 2.0 + k), ("TAN_1", -1.0 - k)):
-            write_station_file(cfg.folder("hour01", t) / f"frost_Norway_{code}_{t:%Y%m%d%H}.txt",
-                               [Row.from_values("METSN1:0", 10, 60, 100, v)])
-    for k in range(24):
-        t = dt.datetime(2026, 12, 1, 7) + dt.timedelta(hours=k)            # 1 Dec 07 .. 2 Dec 06
-        for code, v in (("TA", 5.0), ("TAX_1", 6.0), ("TAN_1", 4.0)):
             write_station_file(cfg.folder("hour01", t) / f"frost_Norway_{code}_{t:%Y%m%d%H}.txt",
                                [Row.from_values("METSN1:0", 10, 60, 100, v)])
     Frost(cfg, FakeHttp(lambda u, p: FakeResponse(404, ""))).daily(D1, D1)
     new = files(cfg, "day")
-    v = {c: new[f"frost_Norway_{c}_20261201.txt"]["METSN1:0"].value for c in ("TAX", "TAN", "TAMRR", "TAM")}
-    # TAX/TAN: 30 Nov 19 .. 1 Dec 18; TAMRR: 30 Nov 07 .. 1 Dec 06 (mean of 1..24);
-    # TAM: 1 Dec 01 .. 2 Dec 00 = (19 + ... + 24 + 18 x 5) / 24 = 9.125
-    assert v == {"TAX": "25", "TAN": "-24", "TAMRR": "12.5", "TAM": "9.1"}
+    assert set(new) == {"frost_Norway_TAMRR_20261201.txt"}
+    assert new["frost_Norway_TAMRR_20261201.txt"]["METSN1:0"].value == "12.5"       # mean of 1..24
+
+
+def test_hourly_chunked_equals_instant(cfg, tmp_path):
+    """Catch-up asks one interval per chunk; the files of hour 12 are the same."""
+    Frost(cfg, FakeHttp(route)).hourly(H12, H12)
+    one = files(cfg, "hour01")
+    c2 = load_config(CONFIG)
+    c2.override_paths([f"root={tmp_path}/chunked"])
+    calls = []
+
+    def route_chunk(url, p):
+        calls.append(p["time"])
+        q = dict(p)
+        if "PT10M" in p["elementids"]:
+            assert p["time"] == "2026-12-01T05:10:00Z/2026-12-01T13:10:00Z"
+            q["time"] = "2026-12-01T11:10:00Z/2026-12-01T12:10:00Z"
+        else:
+            assert p["time"] == "2026-12-01T06:00:00Z/2026-12-01T13:01:00Z"
+            q["time"] = "2026-12-01T12:00:00Z"
+        return route(url, q)
+
+    Frost(c2, FakeHttp(route_chunk)).hourly(dt.datetime(2026, 12, 1, 6), dt.datetime(2026, 12, 1, 13))
+    assert len(calls) == 4                         # 8 hours > instant_max_hours: one chunk
+    two = files(c2, "hour01")
+    assert {k: {s: r.line() for s, r in v.items()} for k, v in two.items()} == \
+           {k: {s: r.line() for s, r in v.items()} for k, v in one.items()}
 
 
 def test_cli_frost_needs_credentials(cfg, tmp_path, capsys):

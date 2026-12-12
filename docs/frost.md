@@ -24,8 +24,16 @@ of `[frost] base_typeids`.
 | hourly H, instant | `H:00` | air_temperature, relative_humidity, air_pressure_at_sea_level, wind_speed, wind_from_direction, wind_speed_of_gust, wind_from_direction_of_gust, sum(precipitation_amount PT1H), max/min(air_temperature PT1H) |
 | hourly H, 10-minute precipitation | `H−0:50 / H+0:10` | sum(precipitation_amount PT10M) |
 | daily D | `D 00 / D+1 00` | sum(precipitation_amount P1D), mean(air_temperature P1D), max/min(air_temperature PT12H) |
+| daily D, 10-minute extremes | `D−1 18:00 / D 18:10` | max/min(air_temperature PT10M) |
 
-So 4 requests per hour and 2 per day (each whole-area request takes 5–60 s).
+So 4 requests per hour and 4 per day (each whole-area request takes 5–60 s; on
+11–12 Dec 2026 about 21 s on average, 0 retries).
+
+**Catch-up** (more than `[frost] instant_max_hours` hours, default 6): one interval
+request per `chunk_hours` hours (default 24; Frost v1 answers 503 for 3 days of all
+elements) for the instant elements and one for the 10-minute precipitation, ranked and
+base; the values at HH:00 are taken from the 1-minute series. One day then costs 4
+requests instead of 96 (33 minutes on 11–12 Dec 2026).
 
 ## Selection and values
 
@@ -47,13 +55,19 @@ So 4 requests per hour and 2 per day (each whole-area request takes 5–60 s).
 | RR_1 (hour01) | the PT1H value; where none, the RR_010 sum |
 | TAX_1, TAN_1 (hour01, new) | max/min(air_temperature PT1H) stamped H |
 | RR (day D) | P1D stamped D 06:00 (06 → 06, end day) |
-| TAM (day D) | P1D stamped D 23:00 (calendar day); fallback: mean of hourly TA D 01…D+1 00 |
-| TAX, TAN (day D) | max/min of the PT12H values stamped D 06 and D 18 (both needed); fallback: max/min of hourly TAX_1/TAN_1 D−1 19…D 18 |
-| TAMRR (day D) | mean of hourly TA D−1 07…D 06 (not in Frost v1) |
+| TAM (day D) | P1D stamped D 23:00 (calendar day) |
+| TAX, TAN (day D) | max/min of the PT12H values stamped D 06 and D 18 (both needed); else max/min of the 10-minute extremes over D−1 18:00 < t ≤ D 18:00, at least 130 of 144 (road weather stations) |
+| TAMRR (day D) | mean of the CASE v3 hourly TA D−1 07…D 06 (not in Frost v1), CASE v2 aggregation rules (single gaps filled, ≥ 22 of 24 hours), rounded to 1 decimal; so the hourly download of those hours must run first |
 
-The fallbacks read the CASE v3 hourly files (CASE v2 aggregation rules: single gaps
-filled, ≥ 22 of 24 hours), so the hourly download of the day must run first; fallback
-values are rounded to 1 decimal.
+**Rule (decided 12 Dec 2026): values as close as possible to CASE v2; downloaded
+variables stay downloaded, aggregated ones stay aggregated.** A source is used only if
+it reproduces CASE v2's values where both have the station:
+- TAX/TAN from the 10-minute extremes: equal to CASE v2 at 152 of 152 stations
+  (11 Dec 2026; the window (18:00, 18:00] — [18:00, 18:00) gives 129/138 of 152);
+- TAMRR from hourly TA: equal at 500 of 506 stations (12 Dec 2026);
+- **not used**: TAM from hourly TA (CASE v2 TAM = TAM_00to00 at only 139 of 529
+  stations, 10 Dec 2026) and TAX/TAN from hourly values (CASE v2 TAX = TAX_18to18 at
+  57 of 448, 11 Dec 2026): CASE v2's are not hourly aggregates.
 
 ## Check against CASE v2 (1 Dec 2026, real replies, `tests/data/frost`)
 
@@ -71,7 +85,7 @@ Whole area, 12 UTC, CASE v2 Norwegian stations (SE/FI stations come from FMI/SMH
 | TA_010 | 959 | 663 | 606 | 2 | 55 |
 | RR (day) | 596 | 605 | 588 | 3 | 14 |
 | TAM (day) | 939 | 944 | 744 | 125 | 75 |
-| TAN, TAX (day) | 458 | 495, 493 | all | 0 | 38 (hourly fallback adds these when hourly files exist) |
+| TAN, TAX (day) | 458 | 495, 493 | all | 0 | 38 |
 
 - The value differences are data changed in Frost after the CASE v2 download (e.g.
   RR 1.8 vs 23.2 at SN26852), except **TAM**: Frost v1's daily mean differs by ±0.1 °C
@@ -85,3 +99,8 @@ Whole area, 12 UTC, CASE v2 Norwegian stations (SE/FI stations come from FMI/SMH
   48069, 49085, 50507, 50527, 54770, 55725, 57030, 57789, 57830, 61310, 63725, 67270,
   67650, 76933, 78170, 80707, 88628, 90305, 90630, 91460, 91685, 91690, 91695, 91715,
   91728, 93170, 94430, 99670.
+
+11 Dec 2026 (live, PPI): RR 556 in both, 2 differ; TAM 934 in both, 210 differ (Frost
+v1's daily mean, up to 1.7 °C); TAN/TAX 448/449 in both, 1/0 differ, 180 CASE v2
+stations missing before the 10-minute source (152 of them come back with it; 28 have
+no 10-minute extremes in Frost v1).

@@ -135,6 +135,13 @@ def cmd_download(args: argparse.Namespace) -> int:
     return 0
 
 
+def _setup_logging() -> None:
+    import logging
+    logging.basicConfig(level=logging.INFO, stream=sys.stderr,
+                        format="%(asctime)s %(levelname)s %(name)s: %(message)s",
+                        datefmt="%Y-%m-%dT%H:%M:%S")
+
+
 def main(argv: list[str] | None = None) -> int:
     p = argparse.ArgumentParser(prog="feedcase", description=__doc__)
     p.add_argument("--version", action="version", version=f"feedcase {__version__}")
@@ -169,6 +176,7 @@ def main(argv: list[str] | None = None) -> int:
                    help="override a configured path (repeatable)")
     d.set_defaults(func=cmd_download)
     args = p.parse_args(argv)
+    _setup_logging()
     if args.command == "aggregate" and args.date_to is None:
         args.date_to = args.date_from
     if args.command == "download" and args.provider in ("frost", "fmi") and not args.date_from:

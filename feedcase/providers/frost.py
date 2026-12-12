@@ -5,7 +5,8 @@ elementids, never itemlimit):
 - hourly H: instant elements at H:00 (TA, UU, PR, FF, DD, FG, DG, RR_1 PT1H), the
   hourly extremes at H:00 (TAX_1, TAN_1), 10-minute precipitation H-0:50..H:00;
 - daily D: RR (P1D stamped D 06:00), TAM (P1D stamped D 23:00), 12-hour min/max
-  stamped D 06:00 and D 18:00 (TAN_D/TAX_D = min/max of the two).
+  stamped D 06:00 and D 18:00 (TAN_D/TAX_D = min/max of the two), 10-minute
+  extremes D-1 18:00..D 18:10.
 Every request goes to `obs/ranked/get` and `obs/base/get`: a station's ranked series
 wins; stations that ranked drops are filled from base (typeid order in the config).
 Kept: sensor 0, the element's standard level (else level not set), quality codes in
@@ -17,8 +18,10 @@ RR_010 = sum of the six 10-minute values HH-0:50..HH:00, each first rounded to
 TA_010 = TA from series at 1- or 10-minute resolution (ranked, base PT1M/PT10M).
 Station id METSN<stationid>:0; lon/lat/z from the station location valid at the
 observation time.
-Daily fallbacks from CASE v3 hourly files: TAX/TAN = max/min of TAX_1/TAN_1 over
-D-1 19..D 18; TAM = mean of TA D 01..D+1 00 (00to00); TAMRR = mean of TA D-1 07..D 06.
+Daily values only from sources that reproduce CASE v2 (Frost v0): RR, TAM from the
+P1D values; TAX/TAN from the 12-hour values, else from the 10-minute extremes over
+D-1 18:00 < t <= D 18:00 (road weather stations); TAMRR = mean of the CASE v3 hourly
+TA D-1 07..D 06 (Frost v1 has no TAMRR; equal to CASE v2 at 500 of 506 stations).
 """
 
 from __future__ import annotations
@@ -26,6 +29,7 @@ from __future__ import annotations
 import datetime as dt
 import logging
 import re
+import time
 from collections import defaultdict
 from dataclasses import dataclass
 from decimal import ROUND_HALF_UP, Decimal
@@ -62,6 +66,9 @@ RR_D = Element("RR", "sum(precipitation_amount P1D)", 200, 1)
 TAM_D = Element("TAM", "mean(air_temperature P1D)", 200, 1)
 TAX_12 = Element("TAX", "max(air_temperature PT12H)", 200, 1)
 TAN_12 = Element("TAN", "min(air_temperature PT12H)", 200, 1)
+TAX_10 = Element("TAX", "max(air_temperature PT10M)", 200, 1)
+TAN_10 = Element("TAN", "min(air_temperature PT10M)", 200, 1)
+MIN_10M = 130            # 10-minute extremes needed for TAX/TAN (90 % of 144, CASE rule)
 PRECIP = ("RR_1", "RR_010", "RR")
 FINE = ("PT1M", "PT10M")
 
@@ -158,6 +165,8 @@ class Frost:
         self.qok = {None if x == -1 else int(x) for x in q}
         self.typeids = [int(x) for x in cfg.get("frost", "base_typeids", [])]
         self.endpoints = cfg.get("frost", "endpoints", ["ranked", "base"])
+        self.instant_max_hours = int(cfg.get("frost", "instant_max_hours", 6))
+        self.chunk_hours = int(cfg.get("frost", "chunk_hours", 24))
         self.missing_location: set[int] = set()
 
     # ------------------------------------------------------------- requests
@@ -219,10 +228,16 @@ class Frost:
         return summary
 
     # ------------------------------------------------------------- hourly
-    def hourly_rows(self, hour: dt.datetime) -> dict:
+    def hourly_rows(self, hour: dt.datetime, inst: list[Obs] | None = None,
+                    p10: list[Obs] | None = None) -> dict:
+        """Rows of hour H. `inst`/`p10`: observations already fetched for a longer span
+        (catch-up); otherwise one instant request and one 10-minute request."""
         t = ts(hour)
         rows = defaultdict(list)
-        inst = self.fetch(t, INSTANT + EXTREMES)
+        if inst is None:
+            inst = self.fetch(t, INSTANT + EXTREMES)
+        if p10 is None:
+            p10 = self.fetch(f"{ts(hour - dt.timedelta(minutes=50))}/{ts(hour + dt.timedelta(minutes=10))}", [PT10M])
         best = self.best(inst, t)
         by_el = {e.elementid: e for e in INSTANT + EXTREMES}
         for (el, st, _), o in best.items():
@@ -234,7 +249,6 @@ class Frost:
             if el == "air_temperature":
                 rows[("TA_010", hour)].append(self._row(o, o.value, ta))
         # 10-minute precipitation: RR_010, and RR_1 where no PT1H value
-        p10 = self.fetch(f"{ts(hour - dt.timedelta(minutes=50))}/{ts(hour + dt.timedelta(minutes=10))}", [PT10M])
         steps = {ts(hour - dt.timedelta(minutes=10 * k)) for k in range(6)}
         per = defaultdict(dict)
         for (el, st, tt), o in self.best(p10).items():
@@ -253,15 +267,42 @@ class Frost:
         return rows
 
     def hourly(self, start: dt.datetime, end: dt.datetime) -> dict:
+        """Hours start..end. Up to `instant_max_hours` hours: one instant request per
+        hour (ranked + base); longer spans (catch-up): one request per `chunk_hours`
+        hours, the values at HH:00 taken from the 1-minute series."""
         summary = {}
-        h = start
-        while h <= end:
-            summary.update(self._write(self.hourly_rows(h), "hourly"))
-            h += dt.timedelta(hours=1)
+        nh = int((end - start).total_seconds() // 3600) + 1
+        if nh <= self.instant_max_hours:
+            h = start
+            while h <= end:
+                t0 = time.monotonic()
+                summary.update(self._write(self.hourly_rows(h), "hourly"))
+                log.info("frost hourly %s done (%.0f s)", h.strftime("%Y-%m-%dT%H"), time.monotonic() - t0)
+                h += dt.timedelta(hours=1)
+            return summary
+        c0 = start
+        while c0 <= end:
+            c1 = min(end, c0 + dt.timedelta(hours=self.chunk_hours - 1))
+            t0 = time.monotonic()
+            inst = self.fetch(f"{ts(c0)}/{ts(c1 + dt.timedelta(minutes=1))}", INSTANT + EXTREMES)
+            p10 = self.fetch(f"{ts(c0 - dt.timedelta(minutes=50))}/{ts(c1 + dt.timedelta(minutes=10))}", [PT10M])
+            h = c0
+            while h <= c1:
+                summary.update(self._write(self.hourly_rows(h, inst, p10), "hourly"))
+                h += dt.timedelta(hours=1)
+            log.info("frost hourly %s .. %s done (%.0f s)", c0.strftime("%Y-%m-%dT%H"),
+                     c1.strftime("%Y-%m-%dT%H"), time.monotonic() - t0)
+            del inst, p10
+            c0 = c1 + dt.timedelta(hours=1)
         return summary
 
     # ------------------------------------------------------------- daily
     def daily_rows(self, day: dt.date) -> dict:
+        """Daily values of day D. Only sources that reproduce the CASE v2 values:
+        RR (P1D @ D 06), TAM (P1D @ D 23), TAX/TAN from the 12-hour values @ D 06 and
+        D 18, else from the 10-minute extremes over D-1 18:00 < t <= D 18:00 (>= 130 of
+        144, the road weather stations), TAMRR = mean of the CASE v3 hourly TA
+        D-1 07..D 06 (CASE v2 aggregation rules)."""
         d0 = dt.datetime.combine(day, dt.time())
         span = f"{ts(d0)}/{ts(d0 + dt.timedelta(days=1))}"
         rows = defaultdict(list)
@@ -276,31 +317,41 @@ class Frost:
                 rows[("TAM", day)].append(self._row(o, o.value, TAM_D))
             elif el in (TAX_12.elementid, TAN_12.elementid) and tt in (t06, t18):
                 ext[(el, st)][tt] = o
+        have = {"TAX": set(), "TAN": set()}
         for (el, st), d in ext.items():
             if len(d) == 2:
                 e = TAX_12 if el == TAX_12.elementid else TAN_12
                 f = max if e is TAX_12 else min
-                o = d[t18]
-                rows[(e.code, day)].append(self._row(o, f(x.value for x in d.values()), e))
-        # fallbacks from CASE v3 hourly files
+                rows[(e.code, day)].append(self._row(d[t18], f(x.value for x in d.values()), e))
+                have[e.code].add(st)
+        # 10-minute extremes over (D-1 18:00, D 18:00]
+        a10, b10 = d0 - dt.timedelta(hours=6), d0 + dt.timedelta(hours=18)
+        obs10 = self.fetch(f"{ts(a10)}/{ts(b10 + dt.timedelta(minutes=10))}", [TAX_10, TAN_10])
+        lo, hi = ts(a10), ts(b10)
+        per = defaultdict(dict)
+        for (el, st, tt), o in self.best(obs10).items():
+            if lo < tt <= hi:
+                per[(el, st)][tt] = o
+        for (el, st), d in per.items():
+            e = TAX_10 if el == TAX_10.elementid else TAN_10
+            if st in have[e.code] or len(d) < MIN_10M:
+                continue
+            f = max if e is TAX_10 else min
+            rows[(e.code, day)].append(self._row(d[max(d)], f(x.value for x in d.values()), e))
+        # TAMRR from the CASE v3 hourly files (Frost v1 has no TAMRR)
         from ..aggregate import daily_rows as agg_rows
-        fallbacks = [("TAX", DailyProduct("frost", "TAX_1", "max", 18, "TAX")),
-                     ("TAN", DailyProduct("frost", "TAN_1", "min", 18, "TAN")),
-                     ("TAM", DailyProduct("frost", "TA", "mean", 0, "TAM")),
-                     ("TAMRR", DailyProduct("frost", "TA", "mean", 6, "TAMRR"))]
-        for code, prod in fallbacks:
-            have = {r.sourceId for r in rows.get((code, day), []) if r is not None}
-            for r in agg_rows(self.cfg, prod, day):
-                if r.sourceId not in have and r.value != "NA":
-                    # same decimals as the Frost daily values (CASE v2 format)
-                    rows[(code, day)].append(Row(r.sourceId, r.lon, r.lat, r.z,
-                                                 format_number(round_case(float(r.value), 1))))
+        for r in agg_rows(self.cfg, DailyProduct("frost", "TA", "mean", 6, "TAMRR"), day):
+            if r.value != "NA":
+                rows[("TAMRR", day)].append(Row(r.sourceId, r.lon, r.lat, r.z,
+                                                format_number(round_case(float(r.value), 1))))
         return rows
 
     def daily(self, first: dt.date, last: dt.date) -> dict:
         summary = {}
         d = first
         while d <= last:
+            t0 = time.monotonic()
             summary.update(self._write(self.daily_rows(d), "daily"))
+            log.info("frost daily %s done (%.0f s)", d.isoformat(), time.monotonic() - t0)
             d += dt.timedelta(days=1)
         return summary

@@ -21,10 +21,6 @@ frost = "frost_Norway"
 fmi = "fmi_Finland"
 smhi = "smhi_Sweden"
 
-# Daily values computed from 24 hourly files (as CASE v2 config_storeB.ini,
-# MODULE_<provider>_<window>). end_hour 6 -> 06to06 (D-1 07 ... D 06), 18 -> 18to18
-# (D-1 19 ... D 18), 0 -> 00to00 (D 01 ... D+1 00); the file is labelled D.
-# frac: minimum fraction of valid hours (CASE v2: 0.9, i.e. 22 of 24).
 [http]
 # timeouts in seconds; retries for timeouts, 429 and 5xx (wait Retry-After, else backoff)
 timeout_connect = 20
@@ -51,11 +47,28 @@ parallel = 4
 # quality codes kept (as CASE v2: G, Y and missing)
 quality_ok = ["G", "Y", ""]
 
+[frost]
+url = "https://frost-rc.met.no/api/v1"
+# curl config with user = "<client id>:<secret>" (chmod 600, never in the repo)
+credentials = "~/.config/case3/frost_curl.cfg"
+# area: lon 4-34, lat 54-72 (as CASE v2)
+polygon = '[{"lon":4,"lat":54},{"lon":4,"lat":72},{"lon":34,"lat":72},{"lon":34,"lat":54},{"lon":4,"lat":54}]'
+# quality codes kept (CASE v2: 0, 1, 2, 5, 6 and missing; -1 = missing)
+qualitycodes = [0, 1, 2, 5, 6, -1]
+# ranked first; stations that ranked drops come from base (both endpoints asked)
+endpoints = ["ranked", "base"]
+# base series priority when a station has several (typeid, sign ignored)
+base_typeids = [501, 502, 503, 504, 506, 508, 510, 538, 330, 342, 316, 311, 305, 302, 507, 4, 11, 22]
+
 [dem]
 # elevation for stations without one (FMI): nearest cell, at most max_km away
 file = "/lustre/storeB/project/metkl/senorge2/geoinfo/meps_gmted2010_1km_topo.nc"
 max_km = 2.0
 
+# Daily values computed from 24 hourly files (as CASE v2 config_storeB.ini,
+# MODULE_<provider>_<window>). end_hour 6 -> 06to06 (D-1 07 ... D 06), 18 -> 18to18
+# (D-1 19 ... D 18), 0 -> 00to00 (D 01 ... D+1 00); the file is labelled D.
+# frac: minimum fraction of valid hours (CASE v2: 0.9, i.e. 22 of 24).
 [aggregate]
 # completeness rule: "per_station" = each station on its own (at least frac x 24 valid
 # values after gap filling), the rule CASE v2 intended; "casev2" = exactly as

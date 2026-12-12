@@ -80,8 +80,25 @@ def cmd_download(args: argparse.Namespace) -> int:
     cfg = load_config(args.config)
     cfg.override_paths(args.path or [])
     cfg.setup_tmp()
-    http = Http.from_config(cfg)
-    if args.provider == "fmi":
+    auth = None
+    if args.provider == "frost":
+        from .providers.frost import FrostError, read_credentials
+        cred = cfg.get("frost", "credentials")
+        try:
+            auth = read_credentials(cred)
+        except (OSError, FrostError) as exc:
+            raise ConfigError(f"Frost v1 credentials ({cred}): {exc}") from exc
+    http = Http.from_config(cfg, auth=auth)
+    if args.provider == "frost":
+        from .providers.frost import Frost
+        frost = Frost(cfg, http)
+        if args.what == "hourly":
+            summary = frost.hourly(_hour(args.date_from), _hour(args.date_to or args.date_from))
+        else:
+            summary = frost.daily(_date(args.date_from), _date(args.date_to or args.date_from))
+        if frost.missing_location:
+            print(f"Frost v1 stations without a location (not written): {sorted(frost.missing_location)}")
+    elif args.provider == "fmi":
         from .providers.fmi import Fmi
         dem = None
         demfile = cfg.get("dem", "file")
@@ -138,9 +155,9 @@ def main(argv: list[str] | None = None) -> int:
                    help="override a configured path, e.g. hour01=/x/%%Y/%%m/%%d (repeatable)")
     a.set_defaults(func=cmd_aggregate)
 
-    d = sub.add_parser("download", help="download FMI or SMHI data (as CASE v2)")
+    d = sub.add_parser("download", help="download Frost v1, FMI or SMHI data (CASE v2 files)")
     d.add_argument("--config", required=True, help="TOML configuration file")
-    d.add_argument("--provider", required=True, choices=("fmi", "smhi"))
+    d.add_argument("--provider", required=True, choices=("frost", "fmi", "smhi"))
     d.add_argument("--what", required=True, choices=("hourly", "daily"))
     d.add_argument("--from", dest="date_from",
                    help="FMI: first hour YYYY-MM-DDTHH (hourly) or day (daily); "
@@ -154,8 +171,8 @@ def main(argv: list[str] | None = None) -> int:
     args = p.parse_args(argv)
     if args.command == "aggregate" and args.date_to is None:
         args.date_to = args.date_from
-    if args.command == "download" and args.provider == "fmi" and not args.date_from:
-        p.error("FMI downloads need --from")
+    if args.command == "download" and args.provider in ("frost", "fmi") and not args.date_from:
+        p.error(f"{args.provider} downloads need --from")
     try:
         return args.func(args)
     except ConfigError as exc:

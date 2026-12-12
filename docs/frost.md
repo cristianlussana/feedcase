@@ -1,0 +1,87 @@
+# Frost v1 download
+
+`feedcase download --provider frost --what hourly|daily` writes the CASE v2 Frost files
+(`frost_Norway_*`) from Frost v1 (`https://frost-rc.met.no/api/v1`).
+
+## Credentials
+
+A curl config file with one line `user = "<client id>:<secret>"` (the CASE v2 client
+id works, with an empty secret), `chmod 600`, outside the repo; its path is
+`[frost] credentials` (default `~/.config/case3/frost_curl.cfg`). The id is sent as an
+HTTP basic-auth header, never in URLs or logs.
+
+## Requests
+
+Whole area (polygon lon 4–34, lat 54–72), `levels=all`, `sensors=all`,
+`qualitycodes=all`, explicit `elementids`, never `itemlimit` (it truncates silently).
+Each request goes to **`obs/ranked/get` and `obs/base/get`**: a station's ranked series
+wins; stations that ranked drops (e.g. 40 of 52 missing Norwegian TA stations on
+1 Dec 2026, mostly typeid 502/503 hourly series) come from base, in the typeid order
+of `[frost] base_typeids`.
+
+| request | time | elements |
+|---|---|---|
+| hourly H, instant | `H:00` | air_temperature, relative_humidity, air_pressure_at_sea_level, wind_speed, wind_from_direction, wind_speed_of_gust, wind_from_direction_of_gust, sum(precipitation_amount PT1H), max/min(air_temperature PT1H) |
+| hourly H, 10-minute precipitation | `H−0:50 / H+0:10` | sum(precipitation_amount PT10M) |
+| daily D | `D 00 / D+1 00` | sum(precipitation_amount P1D), mean(air_temperature P1D), max/min(air_temperature PT12H) |
+
+So 4 requests per hour and 2 per day (each whole-area request takes 5–60 s).
+
+## Selection and values
+
+- Sensor 0; the element's standard level (TA, UU, precipitation, extremes 200 cm;
+  wind 1000 cm; PR none), else a series without level.
+- Quality codes kept: `[frost] qualitycodes` (CASE v2: 0, 1, 2, 5, 6, missing).
+- **Values are rounded half up to the CASE v2 decimals** (decided 12 Dec 2026): TA,
+  TA_010, PR, FF, FG, RR, RR_1, RR_010, TAX_1, TAN_1, daily values 1 decimal; UU, DD,
+  DG 0 decimals. 32-bit float noise is removed first (9.649999618 → 9.65 → 9.7).
+- Precipitation −1 (no precipitation) is written as 0.
+- Station id `METSN<stationid>:0`; lon/lat/z from the station location valid at the
+  observation time (Frost v1 gives 6 decimals, CASE v2 had 7: < 0.1 m).
+
+| CASE file | from Frost v1 |
+|---|---|
+| TA, UU, PR, FF, DD, FG, DG (hour01) | value at H:00 (TA/UU/PR are 1-minute series) |
+| TA_010 (hour01) | TA from 1- or 10-minute series |
+| RR_010 (hour01) | sum of the six 10-minute values H−0:50…H:00, each rounded to 0.1 first, ≥ 5 values (gibson rule) |
+| RR_1 (hour01) | the PT1H value; where none, the RR_010 sum |
+| TAX_1, TAN_1 (hour01, new) | max/min(air_temperature PT1H) stamped H |
+| RR (day D) | P1D stamped D 06:00 (06 → 06, end day) |
+| TAM (day D) | P1D stamped D 23:00 (calendar day); fallback: mean of hourly TA D 01…D+1 00 |
+| TAX, TAN (day D) | max/min of the PT12H values stamped D 06 and D 18 (both needed); fallback: max/min of hourly TAX_1/TAN_1 D−1 19…D 18 |
+| TAMRR (day D) | mean of hourly TA D−1 07…D 06 (not in Frost v1) |
+
+The fallbacks read the CASE v3 hourly files (CASE v2 aggregation rules: single gaps
+filled, ≥ 22 of 24 hours), so the hourly download of the day must run first; fallback
+values are rounded to 1 decimal.
+
+## Check against CASE v2 (1 Dec 2026, real replies, `tests/data/frost`)
+
+Whole area, 12 UTC, CASE v2 Norwegian stations (SE/FI stations come from FMI/SMHI):
+
+| file | CASE v3 | CASE v2 | same value | value differs | CASE v2 station missing |
+|---|---|---|---|---|---|
+| TA | 994 | 693 (538 NO) | 525 | 1 | 13 |
+| UU | 884 | 552 | 404 | 1 | 6 |
+| PR | 191 | 305 | 178 | 2 | 2 |
+| FF | 632 | 464 | 303 | 0 | 9 |
+| DD | 625 | 432 | 293 | 0 | 1 |
+| RR_1 | 787 | 873 | 766 | 1 | 8 |
+| RR_010 | 570 | 562 | 560 | 0 | 2 |
+| TA_010 | 959 | 663 | 606 | 2 | 55 |
+| RR (day) | 596 | 605 | 588 | 3 | 14 |
+| TAM (day) | 939 | 944 | 744 | 125 | 75 |
+| TAN, TAX (day) | 458 | 495, 493 | all | 0 | 38 (hourly fallback adds these when hourly files exist) |
+
+- The value differences are data changed in Frost after the CASE v2 download (e.g.
+  RR 1.8 vs 23.2 at SN26852), except **TAM**: Frost v1's daily mean differs by ±0.1 °C
+  from Frost v0's at 125 stations (and by 3.6 and 7.1 °C at SN87117 and SN52452).
+- **Norwegian stations of CASE v2 that are not in Frost v1 at all** (neither ranked
+  nor base, any level, sensor, typeid) on 1 Dec 2026 12 UTC — to report to the Frost
+  team: TA 19825, 21680, 26500, 29350, 33890, 43380, 44190, 49085, 50539, 50570, 80707,
+  84500; TA_010 (10-minute stations, mostly road weather stations) 2480, 2830, 4827,
+  4950, 11060, 12291, 13110, 18240, 21680, 24665, 26450, 27065, 27130, 30242, 30246,
+  30280, 30305, 31560, 31700, 34095, 34115, 34680, 37580, 37600, 43380, 43530, 47445,
+  48069, 49085, 50507, 50527, 54770, 55725, 57030, 57789, 57830, 61310, 63725, 67270,
+  67650, 76933, 78170, 80707, 88628, 90305, 90630, 91460, 91685, 91690, 91695, 91715,
+  91728, 93170, 94430, 99670.

@@ -104,7 +104,7 @@ def test_cli_download_arguments(capsys):
     with pytest.raises(SystemExit) as e:
         main(["download", "--config", str(REPO / "config" / "case_v3_storeB.toml"), "--provider", "fmi", "--what", "hourly"])
     assert e.value.code == 2
-    assert "FMI downloads need --from" in capsys.readouterr().err
+    assert "fmi downloads need --from" in capsys.readouterr().err
 
 
 def test_root_override_moves_derived_paths():

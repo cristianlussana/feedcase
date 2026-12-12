@@ -26,8 +26,11 @@ Status:
 - **0004** — FMI and SMHI downloads, as CASE v2 (hourly; FMI daily; SMHI official
   daily values, new); FMI byte-identical to CASE v2 on the test hour
   (see [docs/providers.md](docs/providers.md)).
+- **0005** — Frost v1 download (hourly, daily; ranked then base; values rounded to the
+  CASE v2 decimals; RR_1 from 10-minute values; TAN/TAX from 12-hour values; TAMRR and
+  fallbacks from hourly files), see [docs/frost.md](docs/frost.md).
 
-Next: Frost v1 download, cycles/SGE, CASE v2/v3 comparison.
+Next: cycles/SGE (locks, logs, cron), CASE v2/v3 comparison, monthly files, SMHI 2026 fill.
 Longer notes are in `docs/`; they will become the GitHub wiki at the end.
 
 ## Terms
@@ -94,7 +97,7 @@ and the provider prefixes. For storeA, copy it to `case_v3_storeA.toml` and chan
 | `tmp` | `{root}/run/tmp` (temporary files, `TMPDIR`) |
 | `log` | `{root}/log/%Y/%m` |
 
-Other sections: `[http]` (timeouts, retries), `[fmi]` (WFS address, bbox, station
+Other sections: `[http]` (timeouts, retries), `[frost]` (address, credentials file, area, quality codes, endpoints, base typeid order), `[fmi]` (WFS address, bbox, station
 list, request size), `[smhi]` (address, parallel requests, quality codes kept),
 `[dem]` (elevation for FMI stations missing from the station list). A `--path
 root=...` override moves every path under the root (useful for tests and backfills).
@@ -110,10 +113,12 @@ with the completeness rule applied per station (`frac_rule = "per_station"`, CAS
 intended rule; `"casev2"` reproduces CASE v2's buggy rule exactly); details and how to
 re-check against the R output: [docs/aggregation.md](docs/aggregation.md).
 
-## FMI and SMHI downloads
+## Downloads (Frost v1, FMI, SMHI)
 
 ```bash
 C=config/case_v3_storeB.toml
+uv run feedcase download --config $C --provider frost --what hourly --from 2026-12-12T00 --to 2026-12-12T11
+uv run feedcase download --config $C --provider frost --what daily  --from 2026-12-11   # after the hourly files
 uv run feedcase download --config $C --provider fmi  --what hourly --from 2026-12-12T00 --to 2026-12-12T11
 uv run feedcase download --config $C --provider fmi  --what daily  --from 2026-12-10 --to 2026-12-12
 uv run feedcase download --config $C --provider smhi --what hourly                         # latest hour
@@ -122,7 +127,8 @@ uv run feedcase download --config $C --provider smhi --what daily  --period late
 ```
 
 What is downloaded, the time labels and how the files compare with CASE v2:
-[docs/providers.md](docs/providers.md).
+[docs/frost.md](docs/frost.md), [docs/providers.md](docs/providers.md). Frost v1
+needs the credentials file `[frost] credentials` (`user = "<client id>:"`, chmod 600).
 
 ## Station files
 

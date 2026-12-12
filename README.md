@@ -35,6 +35,7 @@ Status:
 - **0007** — operational cycles (`feedcase cycle hourly|catchup|daily|dailylate`),
   locks, job logs, summary lines, alerts, SGE wrapper and cron lines, see
   [docs/operations.md](docs/operations.md).
+- **0008** — SMHI per-station catch-up (latest-day) once a day only.
 
 Next: CASE v2/v3 comparison (`feedcase compare`), monthly files, SMHI 2026 fill.
 Longer notes are in `docs/`; they will become the GitHub wiki at the end.

@@ -51,6 +51,7 @@ quality_ok = ["G", "Y", ""]
 # feedcase cycle hourly|catchup|daily|dailylate (see docs/operations.md)
 hourly_hours = 3          # hourly: hours H-2..H
 catchup_hours = 72        # catchup: the last 72 hours
+smhi_catchup_hours = [0]  # catchup: SMHI latest-day per station (~1200 requests) only in these runs (UTC)
 daily_days = 3            # daily: Frost daily D-2..D
 fmi_daily_days = 4        # daily: FMI daily D-3..D
 smhi_daily_hours = [7, 12, 20]   # daily: SMHI official daily only in these runs (UTC)

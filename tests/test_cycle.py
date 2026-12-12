@@ -94,9 +94,12 @@ def test_hourly_cycle_steps_and_aggregation(cfg):
 
 def test_catchup_daily_dailylate_spans(cfg):
     calls = []
-    Cycle(cfg, "catchup", NOW, factories(calls)).run()
+    Cycle(cfg, "catchup", NOW, factories(calls)).run()                  # 07 UTC: no SMHI
     H = dt.datetime(2026, 12, 12, 7)
     assert ("frost", "hourly", H - dt.timedelta(hours=71), H) in calls
+    assert not [c for c in calls if c[0] == "smhi"]
+    calls.clear()
+    Cycle(cfg, "catchup", NOW.replace(hour=0, minute=40), factories(calls)).run()   # 00 UTC: SMHI latest-day
     assert ("smhi", "latest-day") in calls
     calls.clear()
     Cycle(cfg, "daily", NOW, factories(calls)).run()                    # 07 UTC: SMHI daily too

@@ -3,7 +3,7 @@
 | cycle | Frost v1 | FMI | SMHI | then |
 |---|---|---|---|---|
 | hourly | hours H-2..H (instant requests) | hours H-2..H | latest-hour | aggregate the days touched |
-| catchup | the last 72 h (24-h interval requests) | the last 72 h | latest-day per station | aggregate |
+| catchup | the last 72 h (24-h interval requests) | the last 72 h | latest-day per station (00 UTC run only) | aggregate |
 | daily | daily D-2..D | daily D-3..D | official daily, latest-day (at 07, 12, 20 UTC) | — |
 | dailylate | daily D-14..D-1 | daily D-14..D-1 | official daily, latest-months | delete old logs |
 
@@ -172,7 +172,7 @@ class Cycle:
     def _hours(self, n: int):
         return [self.H - dt.timedelta(hours=k) for k in range(n - 1, -1, -1)]
 
-    def _hourly(self, nh: int, smhi_period: str):
+    def _hourly(self, nh: int, smhi_period: str | None):
         hours = self._hours(nh)
         a, b = hours[0], hours[-1]
         out = {}
@@ -182,7 +182,7 @@ class Cycle:
                                lambda p: p.hourly(a, b))
         if smhi_period == "latest-hour":
             out["smhi"] = self.step("smhi", "latest-hour", lambda p: p.latest_hour())
-        else:
+        elif smhi_period:
             out["smhi"] = self.step("smhi", smhi_period, lambda p: p.hourly_period(smhi_period))
         for prov, summary in out.items():
             touched = {self._hour_of(path) for path in summary} - {None}
@@ -209,7 +209,10 @@ class Cycle:
         self.alerts(out)
 
     def run_catchup(self):
-        self._hourly(int(self.opt("catchup_hours", 72)), "latest-day")
+        # SMHI per-station latest-day (~1200 requests) once a day only; the hourly
+        # runs get SMHI from station-set/all latest-hour
+        smhi = "latest-day" if self.H.hour in self.opt("smhi_catchup_hours", [0]) else None
+        self._hourly(int(self.opt("catchup_hours", 72)), smhi)
 
     def _daily(self, frost_days: tuple[int, int], fmi_days: tuple[int, int], smhi_period):
         f0, f1 = (self.D - dt.timedelta(days=k) for k in frost_days)

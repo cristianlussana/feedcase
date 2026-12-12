@@ -6,11 +6,16 @@ One cron line → one SGE job (`sge/feedcase_cycle.sh`) → one cycle
 | cycle | cron (UTC) | Frost v1 | FMI | SMHI | then |
 |---|---|---|---|---|---|
 | `hourly` | :04 :19 :34 :49 | hours H−2…H, one instant request per hour | hours H−2…H | latest-hour | daily window files of the days touched |
-| `catchup` | 00:40 06:40 12:40 18:40 | the last 72 h, one 24-h interval request per day | the last 72 h | latest-day per active station | daily window files of the days touched |
+| `catchup` | 00:40 06:40 12:40 18:40 | the last 72 h, one 24-h interval request per day | the last 72 h | latest-day per active station, 00:40 run only | daily window files of the days touched |
 | `daily` | 06:25 07:25 09:25 12:25 18:25 20:25 | daily values D−2…D | daily D−3…D | official daily, latest-day (07, 12, 20 UTC runs only) | — |
 | `dailylate` | 00:25 | daily values D−14…D−1 | daily D−14…D−1 | official daily, latest-months | old logs deleted |
 
 H = current hour, D = today (UTC). Spans and hours are in `[cycle]` of the config.
+
+SMHI (decided 12 Dec 2026): the routine is `station-set/all/period/latest-hour`
+(7 requests) in every hourly run; the per-station `latest-day` requests (~1200, about
+22 s) run once a day for catch-up and gap filling (`smhi_catchup_hours = [0]`). About
+2 500 SMHI requests per day in all (with the official daily values).
 Expected run times (12 Dec 2026): hourly 4–5 min, catchup 8–10 min, daily ~5 min.
 
 - **Failures**: a provider that fails is logged with its traceback; the others still

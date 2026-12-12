@@ -20,3 +20,52 @@ log = "{root}/log/%Y/%m"
 frost = "frost_Norway"
 fmi = "fmi_Finland"
 smhi = "smhi_Sweden"
+
+# Daily values computed from 24 hourly files (as CASE v2 config_storeB.ini,
+# MODULE_<provider>_<window>). end_hour 6 -> 06to06 (D-1 07 ... D 06), 18 -> 18to18
+# (D-1 19 ... D 18), 0 -> 00to00 (D 01 ... D+1 00); the file is labelled D.
+# frac: minimum fraction of valid hours (CASE v2: 0.9, i.e. 22 of 24).
+[aggregate]
+# completeness rule: "casev2" = exactly as case_realtime_postproc.R (if one station of
+# a file has fewer than frac x 24 values, every station with a remaining gap gets no
+# value); "per_station" = the intended rule (each station on its own).
+frac_rule = "casev2"
+daily = [
+  # frost 06to06
+  { provider = "frost", input = "TA", fun = "mean", end_hour = 6, out = "TAMRR", frac = 0.9 },
+  { provider = "frost", input = "TA", fun = "max", end_hour = 6, out = "TAXRR", frac = 0.9 },
+  { provider = "frost", input = "TA", fun = "min", end_hour = 6, out = "TANRR", frac = 0.9 },
+  { provider = "frost", input = "TA_010", fun = "mean", end_hour = 6, out = "TAMRR010", frac = 0.9 },
+  { provider = "frost", input = "TA_010", fun = "max", end_hour = 6, out = "TAXRR010", frac = 0.9 },
+  { provider = "frost", input = "TA_010", fun = "min", end_hour = 6, out = "TANRR010", frac = 0.9 },
+  { provider = "frost", input = "RR_1", fun = "sum", end_hour = 6, out = "RR", frac = 0.9 },
+  { provider = "frost", input = "RR_010", fun = "sum", end_hour = 6, out = "RR010", frac = 0.9 },
+  # frost 18to18
+  { provider = "frost", input = "TA", fun = "max", end_hour = 18, out = "TAX", frac = 0.9 },
+  { provider = "frost", input = "TA", fun = "min", end_hour = 18, out = "TAN", frac = 0.9 },
+  { provider = "frost", input = "TA_010", fun = "max", end_hour = 18, out = "TAX010", frac = 0.9 },
+  { provider = "frost", input = "TA_010", fun = "min", end_hour = 18, out = "TAN010", frac = 0.9 },
+  # frost 00to00
+  { provider = "frost", input = "TA", fun = "mean", end_hour = 0, out = "TAM", frac = 0.9 },
+  { provider = "frost", input = "TA_010", fun = "mean", end_hour = 0, out = "TAM010", frac = 0.9 },
+  # fmi 06to06
+  { provider = "fmi", input = "TA", fun = "mean", end_hour = 6, out = "TAMRR", frac = 0.9 },
+  { provider = "fmi", input = "TA", fun = "max", end_hour = 6, out = "TAXRR", frac = 0.9 },
+  { provider = "fmi", input = "TA", fun = "min", end_hour = 6, out = "TANRR", frac = 0.9 },
+  { provider = "fmi", input = "RR_1", fun = "sum", end_hour = 6, out = "RR", frac = 0.9 },
+  # fmi 18to18
+  { provider = "fmi", input = "TA", fun = "max", end_hour = 18, out = "TAX", frac = 0.9 },
+  { provider = "fmi", input = "TA", fun = "min", end_hour = 18, out = "TAN", frac = 0.9 },
+  # fmi 00to00
+  { provider = "fmi", input = "TA", fun = "mean", end_hour = 0, out = "TAM", frac = 0.9 },
+  # smhi 06to06
+  { provider = "smhi", input = "TA", fun = "mean", end_hour = 6, out = "TAMRR", frac = 0.9 },
+  { provider = "smhi", input = "TA", fun = "max", end_hour = 6, out = "TAXRR", frac = 0.9 },
+  { provider = "smhi", input = "TA", fun = "min", end_hour = 6, out = "TANRR", frac = 0.9 },
+  { provider = "smhi", input = "RR_1", fun = "sum", end_hour = 6, out = "RR", frac = 0.9 },
+  # smhi 18to18
+  { provider = "smhi", input = "TA", fun = "max", end_hour = 18, out = "TAX", frac = 0.9 },
+  { provider = "smhi", input = "TA", fun = "min", end_hour = 18, out = "TAN", frac = 0.9 },
+  # smhi 00to00
+  { provider = "smhi", input = "TA", fun = "mean", end_hour = 0, out = "TAM", frac = 0.9 },
+]

@@ -27,13 +27,42 @@ def _is_forbidden(path: str) -> bool:
     return any(p == r or p.startswith(r + "/") for r in FORBIDDEN_ROOTS)
 
 
+DAILY_FUNCTIONS = ("mean", "max", "min", "sum")
+
+
+@dataclass(frozen=True)
+class DailyProduct:
+    """A daily value computed by CASE from 24 hourly files (CASE v2 postprocess).
+
+    provider: frost/fmi/smhi; input: hourly element (e.g. TA); fun: mean/max/min/sum;
+    end_hour: last hour of the window (6 -> 06to06, 18 -> 18to18, 0 -> 00to00);
+    out: output element (e.g. TAMRR); frac: minimum fraction of valid hours.
+    """
+
+    provider: str
+    input: str
+    fun: str
+    end_hour: int
+    out: str
+    frac: float = 0.9
+
+
 @dataclass
 class Config:
-    """Paths (strftime patterns, UTC) and provider prefixes."""
+    """Paths (strftime patterns, UTC), provider prefixes and daily products."""
 
     paths: dict[str, str]
     providers: dict[str, str] = field(default_factory=dict)
+    daily: list[DailyProduct] = field(default_factory=list)
+    frac_rule: str = "casev2"
     source: str = ""
+
+    def daily_products(self, provider: str | None = None,
+                       end_hour: int | None = None) -> list[DailyProduct]:
+        """Daily products, optionally only for one provider and/or window."""
+        return [d for d in self.daily
+                if (provider is None or d.provider == provider)
+                and (end_hour is None or d.end_hour == end_hour)]
 
     def folder(self, key: str, when: dt.datetime | dt.date | None = None) -> Path:
         """Folder for `key`; strftime patterns are filled in with `when` (UTC)."""
@@ -52,6 +81,21 @@ class Config:
             return self.providers[provider]
         except KeyError as exc:
             raise ConfigError(f"unknown provider {provider!r}") from exc
+
+    def override_paths(self, items: list[str]) -> None:
+        """Replace paths from KEY=PATTERN strings (e.g. for tests or backfills)."""
+        for item in items:
+            key, sep, value = item.partition("=")
+            if not sep or key not in self.paths:
+                raise ConfigError(f"bad path override {item!r} (use KEY=PATTERN, KEY in "
+                                  f"{', '.join(self.paths)})")
+            value = value.replace("{root}", self.paths["root"])
+            if not os.path.isabs(value):
+                raise ConfigError(f"path {key!r} must be absolute: {value}")
+            if _is_forbidden(value):
+                raise ConfigError(f"path {key!r} is under a temporary system folder "
+                                  f"(never write to /tmp): {value}")
+            self.paths[key] = value
 
     def setup_tmp(self) -> Path:
         """Create the temporary folder and make Python and child processes use it."""
@@ -86,4 +130,28 @@ def load_config(path: str | os.PathLike) -> Config:
             raise ConfigError(f"{path}: path {key!r} is under a temporary system folder "
                               f"(never write to /tmp): {value}")
     providers = {k: str(v) for k, v in raw.get("providers", {}).items()}
-    return Config(paths=paths, providers=providers, source=str(path))
+    daily = []
+    for n, d in enumerate(raw.get("aggregate", {}).get("daily", []), start=1):
+        try:
+            prod = DailyProduct(provider=str(d["provider"]), input=str(d["input"]),
+                                fun=str(d["fun"]), end_hour=int(d["end_hour"]),
+                                out=str(d["out"]), frac=float(d.get("frac", 0.9)))
+        except KeyError as exc:
+            raise ConfigError(f"{path}: [aggregate] daily entry {n} lacks {exc}") from exc
+        if prod.provider not in providers:
+            raise ConfigError(f"{path}: [aggregate] daily entry {n}: unknown provider {prod.provider!r}")
+        if prod.fun not in DAILY_FUNCTIONS:
+            raise ConfigError(f"{path}: [aggregate] daily entry {n}: fun must be one of {DAILY_FUNCTIONS}")
+        if not 0 <= prod.end_hour <= 23:
+            raise ConfigError(f"{path}: [aggregate] daily entry {n}: end_hour must be 0..23")
+        if not 0 < prod.frac <= 1:
+            raise ConfigError(f"{path}: [aggregate] daily entry {n}: frac must be in (0, 1]")
+        daily.append(prod)
+    keys = [(d.provider, d.out, d.end_hour) for d in daily]
+    if len(keys) != len(set(keys)):
+        raise ConfigError(f"{path}: two [aggregate] daily entries write the same file")
+    frac_rule = str(raw.get("aggregate", {}).get("frac_rule", "casev2"))
+    if frac_rule not in ("casev2", "per_station"):
+        raise ConfigError(f"{path}: [aggregate] frac_rule must be 'casev2' or 'per_station'")
+    return Config(paths=paths, providers=providers, daily=daily, frac_rule=frac_rule,
+                  source=str(path))

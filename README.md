@@ -15,9 +15,15 @@ SMHI download run from a workstation). The full design, decisions and test
 results are in the project document *CASE v3 — station download with Frost v1
 (+ FMI, SMHI)* (`claude/case_v3_frost_v1_design.md`).
 
-Status: **patch 0001** — repository skeleton, configuration, CASE file names,
-station-file writer (byte-compatible with CASE v2) and the merge rule. Downloads,
-aggregation, cycles and the CASE v2/v3 comparison come in the next patches.
+Status:
+- **0001** — repository skeleton, configuration, CASE file names, station-file writer
+  (byte-compatible with CASE v2), merge rule.
+- **0002** — daily values from hourly files (06to06, 18to18, 00to00), a port of CASE
+  v2's `case_realtime_postproc.R`; byte-identical to the R output on the test days
+  (see [docs/aggregation.md](docs/aggregation.md)).
+
+Next: FMI and SMHI downloads, Frost v1 download, cycles/SGE, CASE v2/v3 comparison.
+Longer notes are in `docs/`; they will become the GitHub wiki at the end.
 
 ## Terms
 
@@ -82,6 +88,16 @@ and the provider prefixes. For storeA, copy it to `case_v3_storeA.toml` and chan
 | `run` | `{root}/run` (lock files) |
 | `tmp` | `{root}/run/tmp` (temporary files, `TMPDIR`) |
 | `log` | `{root}/log/%Y/%m` |
+
+## Daily values from hourly files
+
+```bash
+uv run feedcase aggregate --config config/case_v3_storeB.toml --from 2026-12-01 --to 2026-12-03
+```
+
+Products, windows and rules are those of CASE v2 (`[aggregate]` in the configuration),
+including the CASE v2 completeness rule (`frac_rule = "casev2"`); details and how to
+re-check against the R output: [docs/aggregation.md](docs/aggregation.md).
 
 ## Station files
 

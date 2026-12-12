@@ -1,0 +1,22 @@
+# feedcase configuration for CASE v3 on storeB.
+# All paths of the store are here, never in the code. storeA: copy this file
+# to case_v3_storeA.toml and change `root`.
+
+[paths]
+# CASE v3 root folder
+root = "/lustre/storeB/project/metkl/senorge2/case/case_real_v3"
+# output folders (strftime patterns, UTC)
+hour01 = "{root}/raw/hour01/%Y/%m/%d"
+day = "{root}/raw/day/%Y/%m/%d"
+month = "{root}/raw/month/%Y"
+# station metadata (e.g. the FMI station list), lock files, temporary files, logs
+meta = "{root}/meta"
+run = "{root}/run"
+tmp = "{root}/run/tmp"
+log = "{root}/log/%Y/%m"
+
+[providers]
+# file name prefix of each provider (as in CASE v2)
+frost = "frost_Norway"
+fmi = "fmi_Finland"
+smhi = "smhi_Sweden"

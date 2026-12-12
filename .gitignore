@@ -1,0 +1,12 @@
+# uv environment and Python caches
+.venv/
+__pycache__/
+*.pyc
+.pytest_cache/
+
+# patches received by mail/chat (applied with git am)
+*.patch
+
+# never commit credentials
+*.cfg.local
+credentials*

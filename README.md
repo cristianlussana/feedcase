@@ -1,0 +1,118 @@
+# feedcase
+
+**F**rost, fmi and smhi **E**xtraction and **D**aily aggregation for **CASE**.
+
+feedcase downloads in-situ observations and writes them as CASE station files for
+**CASE v3** (`/lustre/storeB/project/metkl/senorge2/case/case_real_v3`), with the
+same file names and format as CASE v2:
+
+- MET Norway **Frost v1** (`https://frost-rc.met.no/api/v1/`),
+- **FMI** open data (WFS),
+- **SMHI** open data (metobs).
+
+It replaces the CASE v2 chain (`CASE.py` + R scripts + gibson + Frost v0, and the
+SMHI download run from a workstation). The full design, decisions and test
+results are in the project document *CASE v3 — station download with Frost v1
+(+ FMI, SMHI)* (`claude/case_v3_frost_v1_design.md`).
+
+Status: **patch 0001** — repository skeleton, configuration, CASE file names,
+station-file writer (byte-compatible with CASE v2) and the merge rule. Downloads,
+aggregation, cycles and the CASE v2/v3 comparison come in the next patches.
+
+## Terms
+
+- **Frost v0**: current Frost API (`frost.met.no/observations/v0.jsonld`), used by CASE v2.
+- **Frost v1**: new Frost API (`frost-rc.met.no/api/v1/`), used by CASE v3.
+- **CASE v2**: current system, data in `case_real_v2/raw/`.
+- **CASE v3**: this system, data in `case_real_v3/raw/`.
+
+## Setup on PPI (user klimatop)
+
+feedcase runs with [uv](https://docs.astral.sh/uv/): uv installs Python 3.12 and the
+packages listed in `pyproject.toml`, at the exact versions in `uv.lock`, into
+`.venv/` inside the repository folder. Nothing depends on PPI modules or on the
+system Python (3.6).
+
+```bash
+# once: uv itself (static binary) and Python 3.12
+#   uv: from https://github.com/astral-sh/uv/releases (uv-x86_64-unknown-linux-gnu.tar.gz)
+#       -> ~/.local/bin/uv
+~/.local/bin/uv python install 3.12
+
+# in every shell (and in every SGE script): temporary files on Lustre, never /tmp
+export PATH=$HOME/.local/bin:$PATH
+export TMPDIR=/lustre/storeB/project/metkl/senorge2/case/case_real_v3/run/tmp
+export UV_LINK_MODE=copy
+mkdir -p $TMPDIR
+
+cd ~/projects/feedcase
+uv sync                         # creates .venv from uv.lock
+uv run feedcase --version
+uv run feedcase check-config --config config/case_v3_storeB.toml --create-tmp
+```
+
+Operational (cron/SGE) runs use `uv run --frozen ...`: the versions in `uv.lock` are
+used as they are, nothing is resolved or downloaded during a run. Updating packages
+is explicit: `uv lock --upgrade`, `uv sync`, `uv run pytest`, commit.
+
+## Tests
+
+```bash
+uv run pytest
+```
+
+pytest's temporary files never go to /tmp. They go to `--basetemp` if given, else
+to `$FEEDCASE_TEST_TMP`, else (on PPI) to
+`/lustre/storeB/project/metkl/senorge2/case/case3_test/pytest_feedcase`.
+
+## Configuration
+
+`config/case_v3_storeB.toml` holds every path of the store (strftime patterns, UTC)
+and the provider prefixes. For storeA, copy it to `case_v3_storeA.toml` and change
+`root`. Every path must be absolute and outside `/tmp`, `/var/tmp`, `/dev/shm`;
+`feedcase check-config` checks this.
+
+| key | default (storeB) |
+|---|---|
+| `root` | `/lustre/storeB/project/metkl/senorge2/case/case_real_v3` |
+| `hour01` | `{root}/raw/hour01/%Y/%m/%d` |
+| `day` | `{root}/raw/day/%Y/%m/%d` |
+| `month` | `{root}/raw/month/%Y` |
+| `meta` | `{root}/meta` (station lists) |
+| `run` | `{root}/run` (lock files) |
+| `tmp` | `{root}/run/tmp` (temporary files, `TMPDIR`) |
+| `log` | `{root}/log/%Y/%m` |
+
+## Station files
+
+Plain text, `;`-separated, header `sourceId;lon;lat;z;value`, one line per station,
+exactly as CASE v2 (R `write.table(..., quote=F, row.names=F, dec=".", sep=";")`):
+
+- numbers with 15 significant digits, fixed or scientific notation, whichever is
+  shorter (fixed on a tie), as R does: `27.6733333333333`, `147`, `0.001`, `1e-04`;
+- missing values as `NA`;
+- station ids as in CASE v2: `METSN18700:0` (Frost), `FMI100683:fmi`, `SMHI98230`.
+
+File names (as CASE v2, plus monthly files):
+
+| kind | folder | name |
+|---|---|---|
+| hourly | `raw/hour01/%Y/%m/%d/` | `{prefix}_{EL}_%Y%m%d%H.txt` |
+| daily, official value | `raw/day/%Y/%m/%d/` | `{prefix}_{EL}_%Y%m%d.txt` |
+| daily, CASE window | `raw/day/%Y/%m/%d/` | `{prefix}_{EL}_{HH}to{HH}_%Y%m%d.txt` |
+| monthly | `raw/month/%Y/` | `{prefix}_{EL}[_{HH}to{HH}]_%Y%m.txt` |
+
+Prefixes: `frost_Norway`, `fmi_Finland`, `smhi_Sweden`.
+
+### Writing and merging
+
+- Files are written atomically: `<name>.part` in the same folder, then renamed.
+- New data are **always merged** with an existing file, by `sourceId`: a station in
+  the new data replaces its old line (newest value and coordinates win), a station
+  that is only in the old file is kept. Old stations keep their order; new stations
+  are added at the end. A file is rewritten only if something changed, and never
+  created without stations. Lines read from a file are kept exactly as they were.
+
+## Licence
+
+MET Norway internal use; to be decided.

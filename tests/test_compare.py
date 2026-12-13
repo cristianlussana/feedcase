@@ -82,3 +82,15 @@ def test_cli_compare(setup, capsys):
     rc = main(["compare", "--config", str(CONFIG), "--path", f"root={v3}", "--v2-root", str(v2),
                "--from", "2026-12-12"])
     assert rc == 0 and "fmi      day    RR" in capsys.readouterr().out
+
+
+def test_only_case_v3_providers_plain_newlines_bad_file(setup):
+    cfg, v2, v3 = setup
+    put(v2, "day", "ecad_Norway_RR_20261212.txt", [("ECA1:ecad", 10.0, 60.0, 5, 1.0)])
+    bad = v2 / "raw/day/2026/12/12/frost_Norway_RR_20261212.txt"
+    bad.parent.mkdir(parents=True, exist_ok=True)
+    bad.write_bytes(b"\xff\xfe not a station file\n1;2\n")
+    s = compare_day(cfg, DAY)
+    assert not any(k[0] == "ecad_Norway" or k[0] == "ecad" for k in s)
+    raw = (v3 / "compare/2026/12/missing_20261212.csv").read_bytes()
+    assert b"\r" not in raw and raw.endswith(b"\n")

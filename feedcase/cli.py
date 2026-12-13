@@ -153,12 +153,20 @@ def cmd_compare(args: argparse.Namespace) -> int:
     cfg.setup_tmp()
     if args.v2_root:
         cfg.sections.setdefault("compare", {})["v2_root"] = args.v2_root
+    http = None
+    if args.explain:
+        from .cycle import make_http
+        from .explain import explain_day
+        http = make_http(cfg, "frost")
     d, last = _date(args.date_from), _date(args.date_to or args.date_from)
     while d <= last:
         compare_day(cfg, d)
         tag = d.strftime("%Y%m%d")
         out = __import__("pathlib").Path(d.strftime(cfg.get("compare", "out")))
         print((out / f"compare_{tag}.txt").read_text())
+        if http is not None:
+            explain_day(cfg, d, http, out)
+            print((out / f"explain_{tag}.txt").read_text())
         d += dt.timedelta(days=1)
     return 0
 
@@ -209,6 +217,8 @@ def main(argv: list[str] | None = None) -> int:
     cp.add_argument("--from", dest="date_from", required=True, help="first day YYYY-MM-DD")
     cp.add_argument("--to", dest="date_to", help="last day (default: --from)")
     cp.add_argument("--v2-root", help="CASE v2 root (default: [compare] v2_root)")
+    cp.add_argument("--explain", action="store_true",
+                    help="ask Frost v1 why the 'unknown' Frost stations are missing (explain_<D>.csv/.txt)")
     cp.add_argument("--path", action="append", metavar="KEY=PATTERN",
                     help="override a configured path (repeatable)")
     cp.set_defaults(func=cmd_compare)

@@ -66,6 +66,8 @@ v2_root = "/lustre/storeB/project/metkl/senorge2/case/case_real_v2"
 out = "{root}/compare/%Y/%m"
 # value differences listed per file (largest first)
 max_values = 20
+# feedcase compare --explain: stations per Frost v1 request
+explain_stations_per_request = 100
 # days compared by the dailylate cycle (days before today)
 days_back = [1, 7]
 # Norwegian stations of CASE v2 that Frost v1 does not have at all (checked Dec 2026;

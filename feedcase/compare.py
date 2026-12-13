@@ -16,6 +16,10 @@ Outputs (in [compare] out, default {root}/compare/%Y/%m):
   values_<D>.csv           the largest value differences (per file, up to `max_values`)
   compare_<D>.txt          short summary per provider and element
 Files that exist in CASE v3 only are counted (new products), not listed one by one.
+Only the providers CASE v3 makes are compared (frost_Norway, fmi_Finland, smhi_Sweden);
+other CASE v2 files (ecad_*, ...) are skipped. The CSV files have plain \n line ends.
+`feedcase compare --explain` then asks Frost v1 about the `unknown` stations
+(feedcase/explain.py).
 """
 
 from __future__ import annotations
@@ -104,16 +108,21 @@ def compare_day(cfg, day: dt.date) -> dict:
         names3 = {p.name for p in d3.glob("*.txt")} if d3.is_dir() else set()
         for name in sorted(names2 | names3):
             m = NAME.match(name)
-            if not m:
+            if not m or m.group("prefix") not in PROVIDER:
                 continue
-            prov = PROVIDER.get(m.group("prefix"), m.group("prefix"))
+            prov = PROVIDER[m.group("prefix")]
             el = m.group("el")
             key = (prov, kind, el)
             if name not in names2:
                 only_v3_files[key] += 1
                 continue
             if name not in names3:
-                ids = [r.sourceId for r in read_station_file(d2 / name)]
+                try:
+                    ids = [r.sourceId for r in read_station_file(d2 / name)]
+                except (OSError, ValueError) as exc:
+                    log.warning("compare %s: %s", name, exc)
+                    summary[key]["unreadable"] += 1
+                    continue
                 for sid in ids:
                     missing.append((kind, name, prov, el, sid, "file_missing_v3"))
                 summary[key]["files_missing_v3"] += 1
@@ -180,7 +189,7 @@ def summary_text(day: dt.date, summary: dict) -> str:
 def _csv(path: Path, header, rows) -> None:
     tmp = path.with_name(path.name + ".part")
     with open(tmp, "w", newline="") as f:
-        w = csv.writer(f, delimiter=";")
+        w = csv.writer(f, delimiter=";", lineterminator="\n")
         w.writerow(header)
         w.writerows(rows)
     tmp.replace(path)

@@ -40,6 +40,8 @@ Status:
   every missing CASE v2 station, see [docs/compare.md](docs/compare.md)); Frost v1
   hourly values from base by typeid first (closer to CASE v2); daily runs at the CASE v2
   hours (06–12, 18–20).
+- **0010** — compare fixes: only frost/fmi/smhi files, plain `\n` CSV, unreadable CASE v2
+  files skipped; `feedcase compare --explain` asks Frost v1 why a Frost station is missing.
 
 Next: monthly files, SMHI 2026 fill.
 Longer notes are in `docs/`; they will become the GitHub wiki at the end.
@@ -146,6 +148,7 @@ needs the credentials file `[frost] credentials` (`user = "<client id>:"`, chmod
 ```bash
 uv run feedcase cycle hourly --config config/case_v3_storeB.toml     # what cron runs (via SGE)
 uv run feedcase compare --config config/case_v3_storeB.toml --from 2026-12-12   # CASE v2 vs CASE v3
+uv run feedcase compare --config config/case_v3_storeB.toml --from 2026-12-12 --explain   # + ask Frost v1 why
 ```
 
 Cycles, cron lines (`sge/crontab_case_v3.txt`), SGE wrapper (`sge/feedcase_cycle.sh`),

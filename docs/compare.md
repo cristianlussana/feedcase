@@ -18,8 +18,13 @@ and plain `\n` line ends):
 Reasons for a missing CASE v2 station:
 - `sefi_in_frost`: Swedish/Finnish station in a CASE v2 Frost file. Frost v1 has no
   SE/FI observations; CASE v3 has them in the FMI/SMHI files.
-- `known_frost`: on `[compare] known_missing`, the Norwegian stations Frost v1 does not
-  have at all (found in December 2026; report to the Frost team).
+- `known_frost`: on `[compare.known_missing]`, the Norwegian stations Frost v1 does not
+  give, **one list per element** (`TA = [...]`, `TA_010 = [...]`, …; key `all` = every
+  element; a plain list `known_missing = [...]` still means every element). A station is
+  listed only for the elements it lacks, so a station without TA_010 still shows up as
+  `unknown` if it loses TA. The lists of 13 Dec 2026 come from the 12 Dec comparison: in
+  CASE v2 that day, in no CASE v3 file of 11–13 Dec, and `--explain` found no Frost v1
+  value (script `case3_known_missing.py`). Report them to the Frost team.
 - `file_missing_v3`: the CASE v3 file does not exist.
 - `unknown`: to look at (new stations missing from Frost v1, or a CASE v3 problem).
 

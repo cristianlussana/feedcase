@@ -34,6 +34,10 @@ def test_reasons():
     assert reason_missing("frost", "METSN21680:0", {21680}) == "known_frost"
     assert reason_missing("frost", "METSN18700:0", {21680}) == "unknown"
     assert reason_missing("fmi", "FMI100971:fmi", set()) == "unknown"
+    per = {"TA_010": [8135], "all": [16040]}
+    assert reason_missing("frost", "METSN8135:0", per, "TA_010") == "known_frost"
+    assert reason_missing("frost", "METSN8135:0", per, "TA") == "unknown"
+    assert reason_missing("frost", "METSN16040:0", per, "UU") == "known_frost"
 
 
 def test_compare_day(setup):
@@ -94,3 +98,14 @@ def test_only_case_v3_providers_plain_newlines_bad_file(setup):
     assert not any(k[0] == "ecad_Norway" or k[0] == "ecad" for k in s)
     raw = (v3 / "compare/2026/12/missing_20261212.csv").read_bytes()
     assert b"\r" not in raw and raw.endswith(b"\n")
+
+
+def test_known_missing_per_element(setup):
+    cfg, v2, v3 = setup
+    cfg.sections["compare"]["known_missing"] = {"TA_010": [8135]}
+    for el in ("TA", "TA_010"):
+        put(v2, "hour01", f"frost_Norway_{el}_2026121212.txt", [("METSN8135:0", 10.0, 60.0, 5, 1.0)])
+        put(v3, "hour01", f"frost_Norway_{el}_2026121212.txt", [("METSN18700:0", 10.72, 59.9423, 94, 1.0)])
+    s = compare_day(cfg, DAY)
+    assert s[("frost", "hour01", "TA_010")]["missing:known_frost"] == 1
+    assert s[("frost", "hour01", "TA")]["missing:unknown"] == 1

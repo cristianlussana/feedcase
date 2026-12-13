@@ -8,7 +8,9 @@ For a day D, every station file with the same name under CASE v2 and CASE v3
   file_missing_v3   the CASE v3 file does not exist (yet)
   sefi_in_frost     Swedish/Finnish station in a CASE v2 Frost file (Frost v1 has none;
                     CASE v3 gets them from FMI/SMHI)
-  known_frost       on the list of stations Frost v1 does not have ([compare] known_missing)
+  known_frost       on the list of stations Frost v1 does not have ([compare.known_missing]:
+                    one list per element, key "all" for every element; a plain list
+                    = every element)
   unknown           to look at
 Outputs (in [compare] out, default {root}/compare/%Y/%m):
   compare_<D>.csv          one row per file
@@ -51,12 +53,23 @@ def station_number(source_id: str) -> int | None:
     return int(m.group(1)) if m else None
 
 
-def reason_missing(provider: str, source_id: str, known: set[int]) -> str:
+def known_table(value) -> dict[str, set[int]]:
+    """[compare] known_missing: a list (every element) or a table element -> list."""
+    if value is None:
+        return {}
+    if isinstance(value, dict):
+        return {str(k): {int(x) for x in v} for k, v in value.items()}
+    return {"all": {int(x) for x in value}}
+
+
+def reason_missing(provider: str, source_id: str, known, element: str | None = None) -> str:
+    if not isinstance(known, dict):
+        known = known_table(known)
     if provider == "frost":
         n = station_number(source_id)
         if n is not None and n >= 100000:
             return "sefi_in_frost"
-        if n is not None and n in known:
+        if n is not None and (n in known.get("all", ()) or n in known.get(element or "", ())):
             return "known_frost"
     return "unknown"
 
@@ -93,7 +106,7 @@ def compare_day(cfg, day: dt.date) -> dict:
     """Compare CASE v2 and CASE v3 for one day; write the outputs; return the summary counts."""
     v2root = Path(cfg.get("compare", "v2_root", "/lustre/storeB/project/metkl/senorge2/case/case_real_v2"))
     v3root = Path(cfg.paths["root"])
-    known = {int(x) for x in cfg.get("compare", "known_missing", [])}
+    known = known_table(cfg.get("compare", "known_missing", []))
     max_values = int(cfg.get("compare", "max_values", 20))
     out = Path(day.strftime(cfg.get("compare", "out", "{root}/compare/%Y/%m")))
     if out.is_relative_to(v2root):
@@ -142,7 +155,7 @@ def compare_day(cfg, day: dt.date) -> dict:
             summary[key]["max_abs_diff_x1000"] = max(summary[key]["max_abs_diff_x1000"],
                                                      round(stats["max_abs_diff"] * 1000))
             for sid in miss:
-                why = reason_missing(prov, sid, known)
+                why = reason_missing(prov, sid, known, el)
                 missing.append((kind, name, prov, el, sid, why))
                 summary[key][f"missing:{why}"] += 1
             for sid, a, b, d in vd[:max_values]:

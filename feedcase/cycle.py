@@ -5,7 +5,7 @@
 | hourly | hours H-2..H (instant requests) | hours H-2..H | latest-hour | aggregate the days touched |
 | catchup | the last 72 h (24-h interval requests) | the last 72 h | latest-day per station (00 UTC run only) | aggregate |
 | daily | daily D-2..D | daily D-3..D | official daily, latest-day (at 07, 12, 20 UTC) | — |
-| dailylate | daily D-14..D-1 | daily D-14..D-1 | official daily, latest-months | delete old logs |
+| dailylate | daily D-14..D-1 | daily D-14..D-1 | official daily, latest-months | compare with CASE v2 (D-1, D-7); delete old logs |
 
 H = the current hour (UTC), D = today (UTC). A provider that fails does not stop the
 others; the job exits with 1 if any step failed. Two lock groups (hourly+catchup,
@@ -229,7 +229,21 @@ class Cycle:
     def run_dailylate(self):
         n = int(self.opt("late_days", 14))
         self._daily((n, 1), (n, 1), "latest-months")
+        self.compare()
         self.clean_logs()
+
+    def compare(self):
+        """CASE v2 / CASE v3 comparison of the days in [compare] days_back."""
+        from .compare import compare_day
+        for k in self.opt("days_back_compare", None) or self.cfg.get("compare", "days_back", [1, 7]):
+            day = self.D - dt.timedelta(days=int(k))
+            t0 = time.monotonic()
+            try:
+                compare_day(self.cfg, day)
+                self.results.append(("compare", str(day), "ok", 0, 0, 0, 0, round(time.monotonic() - t0)))
+            except Exception as exc:
+                log.exception("compare %s failed: %s", day, exc)
+                self.results.append(("compare", str(day), "FAIL", 0, 0, 0, 0, round(time.monotonic() - t0)))
 
     # ------------------------------------------------------------- housekeeping
     def alerts(self, out: dict):

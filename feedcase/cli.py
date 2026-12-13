@@ -145,6 +145,24 @@ def cmd_cycle(args: argparse.Namespace) -> int:
     return run_cycle(cfg, args.name, now)
 
 
+def cmd_compare(args: argparse.Namespace) -> int:
+    """Compare CASE v2 and CASE v3 files, day by day."""
+    from .compare import compare_day
+    cfg = load_config(args.config)
+    cfg.override_paths(args.path or [])
+    cfg.setup_tmp()
+    if args.v2_root:
+        cfg.sections.setdefault("compare", {})["v2_root"] = args.v2_root
+    d, last = _date(args.date_from), _date(args.date_to or args.date_from)
+    while d <= last:
+        compare_day(cfg, d)
+        tag = d.strftime("%Y%m%d")
+        out = __import__("pathlib").Path(d.strftime(cfg.get("compare", "out")))
+        print((out / f"compare_{tag}.txt").read_text())
+        d += dt.timedelta(days=1)
+    return 0
+
+
 def _setup_logging() -> None:
     import logging
     logging.basicConfig(level=logging.INFO, stream=sys.stderr,
@@ -185,6 +203,15 @@ def main(argv: list[str] | None = None) -> int:
     d.add_argument("--path", action="append", metavar="KEY=PATTERN",
                    help="override a configured path (repeatable)")
     d.set_defaults(func=cmd_download)
+
+    cp = sub.add_parser("compare", help="compare CASE v2 and CASE v3 files of some days")
+    cp.add_argument("--config", required=True, help="TOML configuration file")
+    cp.add_argument("--from", dest="date_from", required=True, help="first day YYYY-MM-DD")
+    cp.add_argument("--to", dest="date_to", help="last day (default: --from)")
+    cp.add_argument("--v2-root", help="CASE v2 root (default: [compare] v2_root)")
+    cp.add_argument("--path", action="append", metavar="KEY=PATTERN",
+                    help="override a configured path (repeatable)")
+    cp.set_defaults(func=cmd_compare)
 
     from .cycle import CYCLES
     c = sub.add_parser("cycle", help="run one operational cycle (" + ", ".join(CYCLES) + ")")

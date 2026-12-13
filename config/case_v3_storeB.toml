@@ -60,6 +60,22 @@ alert_runs = 3            # ALERT after this many hourly runs with 0 stations
 lock_stale_minutes = 75   # a lock older than this is removed (SGE h_rt is 1 h)
 log_keep_days = 90
 
+[compare]
+# feedcase compare: CASE v2 (read only) vs CASE v3, results in out
+v2_root = "/lustre/storeB/project/metkl/senorge2/case/case_real_v2"
+out = "{root}/compare/%Y/%m"
+# value differences listed per file (largest first)
+max_values = 20
+# days compared by the dailylate cycle (days before today)
+days_back = [1, 7]
+# Norwegian stations of CASE v2 that Frost v1 does not have at all (checked Dec 2026;
+# TA 1 Dec, TA_010 1 Dec, TAN/TAX 11 Dec without 10-minute extremes): reason "known_frost"
+known_missing = [19825, 21680, 26500, 29350, 33890, 43380, 44190, 49085, 50539, 50570, 80707, 84500,
+  2480, 2830, 4827, 4950, 11060, 12291, 13110, 18240, 24665, 26450, 27065, 27130, 30242, 30246,
+  30280, 30305, 31560, 31700, 34095, 34115, 34680, 37580, 37600, 43530, 47445, 48069, 50507,
+  50527, 54770, 55725, 57030, 57789, 57830, 61310, 63725, 67270, 67650, 76933, 78170, 88628,
+  90305, 90630, 91460, 91685, 91690, 91695, 91715, 91728, 93170, 94430, 99670]
+
 [frost]
 url = "https://frost-rc.met.no/api/v1"
 # curl config with user = "<client id>:<secret>" (chmod 600, never in the repo)
@@ -68,8 +84,12 @@ credentials = "~/.config/case3/frost_curl.cfg"
 polygon = '[{"lon":4,"lat":54},{"lon":4,"lat":72},{"lon":34,"lat":72},{"lon":34,"lat":54},{"lon":4,"lat":54}]'
 # quality codes kept (CASE v2: 0, 1, 2, 5, 6 and missing; -1 = missing)
 qualitycodes = [0, 1, 2, 5, 6, -1]
-# ranked first; stations that ranked drops come from base (both endpoints asked)
+# both endpoints are asked; which series wins (closest to CASE v2, checked 1/12 Dec 2026):
+# "base" = base series in the typeid order below, ranked only for stations base lacks;
+# "ranked" = ranked first, then base
 endpoints = ["ranked", "base"]
+prefer_hourly = "base"
+prefer_daily = "ranked"
 # base series priority when a station has several (typeid, sign ignored)
 # hourly downloads: up to instant_max_hours hours one instant request per hour;
 # longer spans (catch-up) one request per chunk_hours hours (Frost v1: <= 24 h)

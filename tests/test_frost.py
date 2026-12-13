@@ -232,3 +232,28 @@ def test_cli_frost_needs_credentials(cfg, tmp_path, capsys):
     rc = main(["download", "--config", str(c), "--path", f"root={tmp_path}/v3",
                "--provider", "frost", "--what", "hourly", "--from", "2026-12-01T12"])
     assert rc == 2 and "missing.cfg" in capsys.readouterr().err
+
+
+def test_series_choice_hourly_base_daily_ranked(cfg):
+    """Hourly: base by typeid order before ranked (SN85890 PR: ranked = typeid 342 = 1017.2,
+    CASE v2 = typeid 501 = 1017.4). Daily: ranked first (SN26580 RR: ranked 2.2 = CASE v2,
+    base typeid -504 = 1.9 before -4 = 2.2)."""
+    from feedcase.providers.frost import Obs
+    loc = (14.66, 68.24, 9.0)
+    t = "2026-12-12T12:00:00Z"
+    hourly = [Obs(85890, "air_pressure_at_sea_level", None, None, None, t, 1017.2, loc, True),
+              Obs(85890, "air_pressure_at_sea_level", None, 342, "PT1H", t, 1017.2, loc, False),
+              Obs(85890, "air_pressure_at_sea_level", None, 501, "PT1H", t, 1017.4, loc, False),
+              Obs(85890, "air_pressure_at_sea_level", None, 506, "PT10M", t, 1017.4, loc, False)]
+    f = Frost(cfg, FakeHttp(lambda u, p: FakeResponse(404, "")))
+    assert [o.value for o in f.best(hourly).values()] == [1017.4]
+    t6 = "2026-12-01T06:00:00Z"
+    daily = [Obs(26580, "sum(precipitation_amount P1D)", 200, None, None, t6, 2.2, loc, True),
+             Obs(26580, "sum(precipitation_amount P1D)", 200, -504, "P1D", t6, 1.9, loc, False),
+             Obs(26580, "sum(precipitation_amount P1D)", 200, -4, "P1D", t6, 2.2, loc, False)]
+    assert [o.value for o in f.best(daily, prefer=f.prefer_daily).values()] == [2.2]
+    assert [o.value for o in f.best(daily, prefer="base").values()] == [1.9]
+    # standard level always before no level
+    lv = [Obs(1, "air_temperature", None, 501, "PT1H", t, 9.0, loc, False),
+          Obs(1, "air_temperature", 200, 999, "PT1H", t, 5.0, loc, False)]
+    assert [o.value for o in f.best(lv).values()] == [5.0]

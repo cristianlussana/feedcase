@@ -14,10 +14,16 @@ HTTP basic-auth header, never in URLs or logs.
 
 Whole area (polygon lon 4–34, lat 54–72), `levels=all`, `sensors=all`,
 `qualitycodes=all`, explicit `elementids`, never `itemlimit` (it truncates silently).
-Each request goes to **`obs/ranked/get` and `obs/base/get`**: a station's ranked series
-wins; stations that ranked drops (e.g. 40 of 52 missing Norwegian TA stations on
-1 Dec 2026, mostly typeid 502/503 hourly series) come from base, in the typeid order
-of `[frost] base_typeids`.
+Each request goes to **`obs/ranked/get` and `obs/base/get`** (ranked drops stations that
+base has, e.g. 40 of 52 missing Norwegian TA stations on 1 Dec 2026). Which series wins
+(patch 0009, checked against CASE v2 on 1 and 12 Dec 2026):
+- hourly values (`[frost] prefer_hourly = "base"`): base series in the typeid order of
+  `[frost] base_typeids`, ranked only for stations base lacks. Ranked can pick another
+  series than Frost v0 did (SN85890 PR: ranked = typeid 342 = 1017.2, CASE v2 = typeid
+  501 = 1017.4); base-first is equal or better for TA, UU, PR, FF, DD;
+- daily values (`prefer_daily = "ranked"`): ranked first, then base by typeid
+  (base-first would change 3 RR values of 1 Dec, e.g. SN26580 typeid −504 = 1.9 instead
+  of −4 = 2.2 = CASE v2).
 
 | request | time | elements |
 |---|---|---|

@@ -10,8 +10,8 @@ v3cfg=/home/klimatop/projects/r8/feedcase/config/case_v3_storeB.toml
 4,19,34,49 * * * * /bin/rcron $qsub -o $v3sge -j y $v3job hourly $v3cfg
 # catch-up: the last 72 h (Frost v1, FMI), SMHI latest-day in the 00:40 run only, aggregation
 40 0,6,12,18 * * * /bin/rcron $qsub -o $v3sge -j y $v3job catchup $v3cfg
-# daily values: Frost v1 D-2..D, FMI D-3..D, SMHI official daily (07, 12, 20 UTC)
-25 6,7,9,12,18,20 * * * /bin/rcron $qsub -o $v3sge -j y $v3job daily $v3cfg
+# daily values: Frost v1 D-2..D, FMI D-3..D, SMHI official daily (07, 12, 20 UTC); same hours as CASE v2
+25 6,7,8,9,10,11,12,18,19,20 * * * /bin/rcron $qsub -o $v3sge -j y $v3job daily $v3cfg
 # daily values, last 14 days; old logs removed
 25 0 * * * /bin/rcron $qsub -o $v3sge -j y $v3job dailylate $v3cfg
 # CASE v3 (feedcase) - end

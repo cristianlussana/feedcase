@@ -7,8 +7,12 @@ elementids, never itemlimit):
 - daily D: RR (P1D stamped D 06:00), TAM (P1D stamped D 23:00), 12-hour min/max
   stamped D 06:00 and D 18:00 (TAN_D/TAX_D = min/max of the two), 10-minute
   extremes D-1 18:00..D 18:10.
-Every request goes to `obs/ranked/get` and `obs/base/get`: a station's ranked series
-wins; stations that ranked drops are filled from base (typeid order in the config).
+Every request goes to `obs/ranked/get` and `obs/base/get`. Series choice, closest to
+CASE v2 (Frost v0) in the checks of 1 and 12 Dec 2026: hourly values ([frost]
+prefer_hourly = "base") base series in the typeid order of the config, ranked only for
+stations base lacks (ranked picks e.g. SN85890 PR typeid 342, CASE v2 has 501); daily
+values (prefer_daily = "ranked") ranked first, then base by typeid (base-first changes
+3 RR values of 1 Dec, e.g. SN26580 typeid -504 instead of -4).
 Kept: sensor 0, the element's standard level (else level not set), quality codes in
 the config (CASE v2: 0, 1, 2, 5, 6, missing).
 Values are rounded half up to the CASE v2 decimals of the element (after removing
@@ -165,6 +169,11 @@ class Frost:
         self.qok = {None if x == -1 else int(x) for x in q}
         self.typeids = [int(x) for x in cfg.get("frost", "base_typeids", [])]
         self.endpoints = cfg.get("frost", "endpoints", ["ranked", "base"])
+        self.prefer_hourly = cfg.get("frost", "prefer_hourly", "base")
+        self.prefer_daily = cfg.get("frost", "prefer_daily", "ranked")
+        for key, val in (("prefer_hourly", self.prefer_hourly), ("prefer_daily", self.prefer_daily)):
+            if val not in ("base", "ranked"):
+                raise FrostError(f"[frost] {key} must be 'base' or 'ranked', not {val!r}")
         self.instant_max_hours = int(cfg.get("frost", "instant_max_hours", 6))
         self.chunk_hours = int(cfg.get("frost", "chunk_hours", 24))
         self.missing_location: set[int] = set()
@@ -187,13 +196,17 @@ class Frost:
             out += parse_reply(reply, ep == "ranked", self.qok, els)
         return out
 
-    def _prio(self, o: Obs) -> tuple:
-        """ranked first, then base by typeid order (sign ignored), standard level first."""
+    def _prio(self, o: Obs, prefer: str) -> tuple:
+        """Series order: standard level first; then, with prefer = "base", base series by
+        typeid order (sign ignored) and ranked only for stations base lacks; with
+        prefer = "ranked", ranked first, then base by typeid order."""
         t = abs(o.typeid) if o.typeid is not None else 10**9
         rank = self.typeids.index(t) if t in self.typeids else len(self.typeids) + t
-        return (not o.ranked, o.level is None, rank)
+        endpoint = o.ranked if prefer == "base" else not o.ranked
+        return (o.level is None, endpoint, rank)
 
-    def best(self, obs: list[Obs], time: str | None = None, fine_only: bool = False) -> dict:
+    def best(self, obs: list[Obs], time: str | None = None, fine_only: bool = False,
+             prefer: str | None = None) -> dict:
         """{(element, station, time): Obs} — one observation per station and time."""
         out = {}
         for o in obs:
@@ -202,7 +215,7 @@ class Frost:
             if fine_only and not o.ranked and o.resolution not in FINE:
                 continue
             k = (o.element, o.station, o.time)
-            if k not in out or self._prio(o) < self._prio(out[k]):
+            if k not in out or self._prio(o, prefer or self.prefer_hourly) < self._prio(out[k], prefer or self.prefer_hourly):
                 out[k] = o
         return out
 
@@ -307,7 +320,7 @@ class Frost:
         span = f"{ts(d0)}/{ts(d0 + dt.timedelta(days=1))}"
         rows = defaultdict(list)
         obs = self.fetch(span, [RR_D, TAM_D, TAX_12, TAN_12])
-        best = self.best(obs)
+        best = self.best(obs, prefer=self.prefer_daily)
         t06, t18, t23 = (ts(d0 + dt.timedelta(hours=h)) for h in (6, 18, 23))
         ext = defaultdict(dict)
         for (el, st, tt), o in best.items():
@@ -329,7 +342,7 @@ class Frost:
         obs10 = self.fetch(f"{ts(a10)}/{ts(b10 + dt.timedelta(minutes=10))}", [TAX_10, TAN_10])
         lo, hi = ts(a10), ts(b10)
         per = defaultdict(dict)
-        for (el, st, tt), o in self.best(obs10).items():
+        for (el, st, tt), o in self.best(obs10, prefer=self.prefer_daily).items():
             if lo < tt <= hi:
                 per[(el, st)][tt] = o
         for (el, st), d in per.items():

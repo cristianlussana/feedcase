@@ -36,8 +36,12 @@ Status:
   locks, job logs, summary lines, alerts, SGE wrapper and cron lines, see
   [docs/operations.md](docs/operations.md).
 - **0008** — SMHI per-station catch-up (latest-day) once a day only.
+- **0009** — `feedcase compare` (CASE v2 / CASE v3, nightly in `dailylate`, reasons for
+  every missing CASE v2 station, see [docs/compare.md](docs/compare.md)); Frost v1
+  hourly values from base by typeid first (closer to CASE v2); daily runs at the CASE v2
+  hours (06–12, 18–20).
 
-Next: CASE v2/v3 comparison (`feedcase compare`), monthly files, SMHI 2026 fill.
+Next: monthly files, SMHI 2026 fill.
 Longer notes are in `docs/`; they will become the GitHub wiki at the end.
 
 ## Terms
@@ -141,6 +145,7 @@ needs the credentials file `[frost] credentials` (`user = "<client id>:"`, chmod
 
 ```bash
 uv run feedcase cycle hourly --config config/case_v3_storeB.toml     # what cron runs (via SGE)
+uv run feedcase compare --config config/case_v3_storeB.toml --from 2026-12-12   # CASE v2 vs CASE v3
 ```
 
 Cycles, cron lines (`sge/crontab_case_v3.txt`), SGE wrapper (`sge/feedcase_cycle.sh`),

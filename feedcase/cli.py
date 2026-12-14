@@ -57,6 +57,29 @@ def cmd_aggregate(args: argparse.Namespace) -> int:
     return 0
 
 
+def cmd_monthly(args: argparse.Namespace) -> int:
+    """Monthly files from the daily files."""
+    from .monthly import aggregate_month
+    cfg = load_config(args.config)
+    cfg.override_paths(args.path or [])
+    cfg.setup_tmp()
+    m, last = _month(args.month_from), _month(args.month_to or args.month_from)
+    while m <= last:
+        for r in aggregate_month(cfg, m):
+            w = f"_{r.window}" if r.window else ""
+            print(f"{m:%Y-%m} {r.provider:5} {r.element}{w}: {r.stations} stations"
+                  f"{' (written)' if r.written else ''}")
+        m = (m + dt.timedelta(days=32)).replace(day=1)
+    return 0
+
+
+def _month(text: str) -> dt.date:
+    try:
+        return dt.datetime.strptime(text, "%Y-%m").date()
+    except ValueError as exc:
+        raise argparse.ArgumentTypeError(f"month must be YYYY-MM, got {text!r}") from exc
+
+
 def _hour(text: str) -> dt.datetime:
     for fmt in ("%Y-%m-%dT%H", "%Y-%m-%dT%H:%M", "%Y-%m-%dT%H:%M:%S"):
         try:
@@ -197,6 +220,14 @@ def main(argv: list[str] | None = None) -> int:
     a.add_argument("--path", action="append", metavar="KEY=PATTERN",
                    help="override a configured path, e.g. hour01=/x/%%Y/%%m/%%d (repeatable)")
     a.set_defaults(func=cmd_aggregate)
+
+    mo = sub.add_parser("monthly", help="monthly files from the daily files (sum/mean/max/min)")
+    mo.add_argument("--config", required=True, help="TOML configuration file")
+    mo.add_argument("--from", dest="month_from", required=True, help="first month YYYY-MM")
+    mo.add_argument("--to", dest="month_to", help="last month YYYY-MM (default: --from)")
+    mo.add_argument("--path", action="append", metavar="KEY=PATTERN",
+                    help="override a configured path (repeatable)")
+    mo.set_defaults(func=cmd_monthly)
 
     d = sub.add_parser("download", help="download Frost v1, FMI or SMHI data (CASE v2 files)")
     d.add_argument("--config", required=True, help="TOML configuration file")

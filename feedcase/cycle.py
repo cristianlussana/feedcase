@@ -6,10 +6,11 @@
 | catchup | the last 72 h (24-h interval requests) | the last 72 h | latest-day per station (00 UTC run only) | aggregate |
 | daily | daily D-2..D | daily D-3..D | official daily, latest-day (at 07, 12, 20 UTC) | — |
 | dailylate | daily D-14..D-1 | daily D-14..D-1 | official daily, latest-months | compare with CASE v2 (D-1, D-7); delete old logs |
+| monthly | — | — | — | monthly files of the previous and the current month (from the daily files) |
 
 H = the current hour (UTC), D = today (UTC). A provider that fails does not stop the
-others; the job exits with 1 if any step failed. Two lock groups (hourly+catchup,
-daily+dailylate): a cycle whose group is busy logs "skipped" and stops; a lock older
+others; the job exits with 1 if any step failed. Three lock groups (hourly+catchup,
+daily+dailylate, monthly): a cycle whose group is busy logs "skipped" and stops; a lock older
 than `lock_stale_minutes` (job killed) is removed.
 """
 
@@ -29,8 +30,9 @@ from .http import Http
 
 log = logging.getLogger("feedcase.cycle")
 
-CYCLES = ("hourly", "catchup", "daily", "dailylate")
-LOCK_GROUP = {"hourly": "hourly", "catchup": "hourly", "daily": "daily", "dailylate": "daily"}
+CYCLES = ("hourly", "catchup", "daily", "dailylate", "monthly")
+LOCK_GROUP = {"hourly": "hourly", "catchup": "hourly", "daily": "daily", "dailylate": "daily",
+              "monthly": "monthly"}
 # elements watched for the ALERT file (0 stations in `alert_runs` hourly runs in a row)
 WATCH = {"frost": ("TA", "UU", "PR", "FF", "DD", "RR_1"),
          "fmi": ("TA", "UU", "PR", "FF", "DD", "RR_1"),
@@ -231,6 +233,27 @@ class Cycle:
         self._daily((n, 1), (n, 1), "latest-months")
         self.compare()
         self.clean_logs()
+
+    def run_monthly(self):
+        """Monthly files of the last `monthly_months` months (default 2: previous and
+        current); local only, no downloads."""
+        from .monthly import aggregate_month
+        m = self.D.replace(day=1)
+        months = []
+        for _ in range(int(self.opt("monthly_months", 2))):
+            months.append(m)
+            m = (m - dt.timedelta(days=1)).replace(day=1)
+        for m in reversed(months):
+            t0 = time.monotonic()
+            try:
+                res = aggregate_month(self.cfg, m)
+                self.results.append(("monthly", m.strftime("%Y-%m"), "ok", 0, 0,
+                                     sum(1 for r in res if r.stations), sum(r.stations for r in res),
+                                     round(time.monotonic() - t0)))
+            except Exception as exc:
+                log.exception("monthly %s failed: %s", m.strftime("%Y-%m"), exc)
+                self.results.append(("monthly", m.strftime("%Y-%m"), "FAIL", 0, 0, 0, 0,
+                                     round(time.monotonic() - t0)))
 
     def compare(self):
         """CASE v2 / CASE v3 comparison of the days in [compare] days_back."""

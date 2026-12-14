@@ -43,8 +43,10 @@ Status:
 - **0010** — compare fixes: only frost/fmi/smhi files, plain `\n` CSV, unreadable CASE v2
   files skipped; `feedcase compare --explain` asks Frost v1 why a Frost station is missing.
 - **0011** — `[compare.known_missing]` per element, filled from the 12 Dec 2026 comparison.
+- **0012** — monthly files (`raw/month/%Y`, `feedcase monthly`, `monthly` cycle at 01:30
+  UTC), see [docs/aggregation.md](docs/aggregation.md#monthly-files).
 
-Next: monthly files, SMHI 2026 fill.
+Next: SMHI 2026 fill, storeA.
 Longer notes are in `docs/`; they will become the GitHub wiki at the end.
 
 ## Terms
@@ -120,6 +122,7 @@ root=...` override moves every path under the root (useful for tests and backfil
 
 ```bash
 uv run feedcase aggregate --config config/case_v3_storeB.toml --from 2026-12-01 --to 2026-12-03
+uv run feedcase monthly --config config/case_v3_storeB.toml --from 2026-11 --to 2026-12    # monthly files
 ```
 
 Products, windows and rules are those of CASE v2 (`[aggregate]` in the configuration),

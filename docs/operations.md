@@ -9,6 +9,7 @@ One cron line → one SGE job (`sge/feedcase_cycle.sh`) → one cycle
 | `catchup` | 00:40 06:40 12:40 18:40 | the last 72 h, one 24-h interval request per day | the last 72 h | latest-day per active station, 00:40 run only | daily window files of the days touched |
 | `daily` | :25 at 06–12 and 18–20 (as CASE v2) | daily values D−2…D | daily D−3…D | official daily, latest-day (07, 12, 20 UTC runs only) | — |
 | `dailylate` | 00:25 | daily values D−14…D−1 | daily D−14…D−1 | official daily, latest-months | CASE v2 comparison of D−1 and D−7 ([docs/compare.md](compare.md)); old logs deleted |
+| `monthly` | 01:30 | — | — | — | monthly files of the previous and the current month, from the daily files ([docs/aggregation.md](aggregation.md#monthly-files)) |
 
 H = current hour, D = today (UTC). Spans and hours are in `[cycle]` of the config.
 
@@ -21,7 +22,7 @@ Expected run times (12–13 Dec 2026): hourly 4–5.5 min, catchup 8–9 min, da
 - **Failures**: a provider that fails is logged with its traceback; the others still
   run; the job exits with 1.
 - **Locks**: `case_real_v3/run/cycle_hourly.lock` (hourly + catchup) and
-  `cycle_daily.lock` (daily + dailylate), so two jobs never merge into the same files
+  `cycle_daily.lock` (daily + dailylate) and `cycle_monthly.lock` (monthly), so two jobs never merge into the same files
   at once. A cycle whose lock is held logs "skipped" and stops (the next run or the
   catch-up covers it). A lock older than `lock_stale_minutes` (75; SGE kills jobs at
   1 h) is removed.

@@ -9,11 +9,11 @@
 #$ -S /bin/bash
 #-----------------------------------------------------------------
 # feedcase (CASE v3) operational cycle, submitted by cron (see sge/crontab_case_v3.txt).
-# usage: qsub [-o LOG] feedcase_cycle.sh <hourly|catchup|daily|dailylate> [CONFIG]
+# usage: qsub [-o LOG] feedcase_cycle.sh <hourly|catchup|daily|dailylate|monthly> [CONFIG]
 # CONFIG defaults to config/case_v3_storeB.toml in the repo. Same SGE options as
 # CASE v2's case2.sh. Temporary files on Lustre (never /tmp).
 set -u
-CYCLE=${1:?cycle name: hourly, catchup, daily or dailylate}
+CYCLE=${1:?cycle name: hourly, catchup, daily, dailylate or monthly}
 REPO=${FEEDCASE_REPO:-/home/klimatop/projects/r8/feedcase}
 CONFIG=${2:-$REPO/config/case_v3_storeB.toml}
 # TMPDIR on Lustre, next to the store of this config (case_real_v3/run/tmp)

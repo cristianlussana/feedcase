@@ -99,3 +99,26 @@ for args in "--from 2025-12-02 --to 2025-12-03" "--from 2026-12-01 --provider fr
 done
 diff -r $T/rref/day $T/py/day && echo "identical"
 ```
+
+## Monthly files
+
+New in CASE v3 (CASE v2 has none; decision B, 12 Dec 2026). `feedcase/monthly.py` makes
+them from the CASE v3 daily files, for all three providers and every daily file:
+
+| daily file | monthly file (`raw/month/%Y/`) |
+|---|---|
+| `{prefix}_{EL}_%Y%m%d.txt` (official daily value) | `{prefix}_{EL}_%Y%m.txt` |
+| `{prefix}_{EL}_{HH}to{HH}_%Y%m%d.txt` (window) | `{prefix}_{EL}_{HH}to{HH}_%Y%m.txt` |
+
+- Function from the element name: `RR*` sum, `TAM*` mean (TAM, TAMRR, TAM010, …),
+  `TAX*` max, `TAN*` min; other elements are skipped.
+- Completeness (`[monthly]`): sums need every day of the month (`frac_sum = 1.0`),
+  mean/max/min at least 90 % of the days (`frac = 0.9`; 27 of 30, 28 of 31); no gap
+  filling. Precipitation −1 counts as 0.
+- Values rounded half up to 1 decimal (`decimals`); coordinates from the first day the
+  station appears; files merged and written atomically.
+- The `monthly` cycle (01:30 UTC) redoes the previous and the current month every day
+  (`[cycle] monthly_months = 2`), so late daily values (up to 14 days, `dailylate`) reach
+  the previous month. The current month gets temperature files from day 27–28 on and
+  RR files on its last day.
+- By hand: `uv run feedcase monthly --config config/case_v3_storeB.toml --from 2026-11 --to 2026-12`.

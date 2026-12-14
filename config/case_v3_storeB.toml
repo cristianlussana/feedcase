@@ -57,6 +57,8 @@ fmi_daily_days = 4        # daily: FMI daily D-3..D
 smhi_daily_hours = [7, 12, 20]   # daily: SMHI official daily only in these runs (UTC)
 late_days = 14            # dailylate: D-14..D-1
 alert_runs = 3            # ALERT after this many hourly runs with 0 stations
+# monthly cycle: months done (2 = previous and current)
+monthly_months = 2
 lock_stale_minutes = 75   # a lock older than this is removed (SGE h_rt is 1 h)
 log_keep_days = 90
 
@@ -125,6 +127,13 @@ max_km = 2.0
 # MODULE_<provider>_<window>). end_hour 6 -> 06to06 (D-1 07 ... D 06), 18 -> 18to18
 # (D-1 19 ... D 18), 0 -> 00to00 (D 01 ... D+1 00); the file is labelled D.
 # frac: minimum fraction of valid hours (CASE v2: 0.9, i.e. 22 of 24).
+[monthly]
+# monthly files from the daily files (feedcase/monthly.py): RR* sum, TAM* mean, TAX* max,
+# TAN* min; sums need frac_sum of the days (1.0 = every day), the others frac
+frac = 0.9
+frac_sum = 1.0
+decimals = 1
+
 [aggregate]
 # completeness rule: "per_station" = each station on its own (at least frac x 24 valid
 # values after gap filling), the rule CASE v2 intended; "casev2" = exactly as

@@ -27,6 +27,8 @@ timeout_connect = 20
 timeout_read = 600
 retries = 5
 backoff = [30, 60, 120]
+# 401 Unauthorized retried this many times (a one-off 401 from Frost v1 on 14 Dec 2026)
+auth_retries = 1
 user_agent = "feedcase (MET Norway, CASE v3; senorge2)"
 
 [fmi]

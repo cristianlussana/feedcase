@@ -20,7 +20,9 @@ SMHI (decided 12 Dec 2026): the routine is `station-set/all/period/latest-hour`
 Expected run times (12–13 Dec 2026): hourly 4–5.5 min, catchup 8–9 min, daily 3–4 min, dailylate ~18 min.
 
 - **Failures**: a provider that fails is logged with its traceback; the others still
-  run; the job exits with 1.
+  run; the job exits with 1. HTTP retries: timeouts, 429 and 5xx up to `retries` (5)
+  with Retry-After or the backoff; 401 once (`auth_retries`), since Frost v1 answered
+  one 401 in the middle of a run on 14 Dec 2026 with valid credentials.
 - **Locks**: `case_real_v3/run/cycle_hourly.lock` (hourly + catchup) and
   `cycle_daily.lock` (daily + dailylate) and `cycle_monthly.lock` (monthly), so two jobs never merge into the same files
   at once. A cycle whose lock is held logs "skipped" and stops (the next run or the

@@ -1,7 +1,8 @@
 """HTTP GET with retries (timeouts, 429, 5xx), waiting Retry-After or a backoff.
 
-404 is returned to the caller (it means "no data" for FMI/SMHI/Frost); other 4xx
-raise at once. Credentials, if any, are passed as `auth` (header), never in URLs
+404 is returned to the caller (it means "no data" for FMI/SMHI/Frost); 401 is retried
+`auth_retries` times (default 1: Frost v1 answered one 401 in the middle of a run on
+14 Dec 2026, credentials fine); other 4xx raise at once. Credentials, if any, are passed as `auth` (header), never in URLs
 or logs.
 """
 
@@ -27,7 +28,7 @@ class Http:
                  retries: int = 5, backoff: list[float] | tuple[float, ...] = (30, 60, 120),
                  user_agent: str = "feedcase", auth=None,
                  sleep: Callable[[float], None] = time.sleep,
-                 session: requests.Session | None = None):
+                 session: requests.Session | None = None, auth_retries: int = 1):
         self.timeout = (timeout_connect, timeout_read)
         self.retries = max(1, int(retries))
         self.backoff = list(backoff) or [30]
@@ -35,6 +36,7 @@ class Http:
         self.session = session or requests.Session()
         self.session.headers["User-Agent"] = user_agent
         self.auth = auth
+        self.auth_retries = max(0, int(auth_retries))
         self.requests = 0
         self.retried = 0
 
@@ -44,7 +46,8 @@ class Http:
                    timeout_read=cfg.get("http", "timeout_read", 600),
                    retries=cfg.get("http", "retries", 5),
                    backoff=cfg.get("http", "backoff", [30, 60, 120]),
-                   user_agent=cfg.get("http", "user_agent", "feedcase"), auth=auth)
+                   user_agent=cfg.get("http", "user_agent", "feedcase"), auth=auth,
+                   auth_retries=cfg.get("http", "auth_retries", 1))
 
     def _wait(self, attempt: int, resp: requests.Response | None) -> float:
         if resp is not None:
@@ -56,6 +59,7 @@ class Http:
     def get(self, url: str, params: dict | None = None) -> requests.Response:
         """GET with retries. Returns the response for 200 and 404; raises HttpError otherwise."""
         last = ""
+        n401 = 0
         for attempt in range(self.retries):
             resp = None
             try:
@@ -64,7 +68,9 @@ class Http:
                 if resp.status_code in (200, 404):
                     return resp
                 last = f"HTTP {resp.status_code}: {resp.text[:300]!r}"
-                if resp.status_code not in RETRY_STATUS:
+                if resp.status_code == 401 and n401 < self.auth_retries:
+                    n401 += 1
+                elif resp.status_code not in RETRY_STATUS:
                     raise HttpError(f"{url}: {last}")
             except (requests.ConnectionError, requests.Timeout) as exc:
                 last = f"{type(exc).__name__}: {exc}"

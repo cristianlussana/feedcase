@@ -46,3 +46,12 @@ def test_give_up():
     with pytest.raises(HttpError, match="giving up after 4"):
         h.get("https://x")
     assert waits == [1, 2, 3]
+
+
+def test_401_retried_once():
+    h, waits = make([FakeResponse(401, "Unauthorized"), FakeResponse(200, "ok")])
+    assert h.get("https://x").status_code == 200 and waits == [1] and h.retried == 1
+    h, waits = make([FakeResponse(401, "Unauthorized"), FakeResponse(401, "Unauthorized")])
+    with pytest.raises(HttpError, match="401"):
+        h.get("https://x")
+    assert waits == [1]

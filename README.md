@@ -46,8 +46,11 @@ Status:
 - **0012** — monthly files (`raw/month/%Y`, `feedcase monthly`, `monthly` cycle at 01:30
   UTC), see [docs/aggregation.md](docs/aggregation.md#monthly-files).
 - **0013** — HTTP 401 retried once (`[http] auth_retries`).
+- **0014** — SMHI `corrected-archive` (hourly and daily, CSV), `--elements` and
+  `--stations`; SMHI per-station downloads written one element at a time. For the SMHI
+  2026 fill, see [docs/providers.md](docs/providers.md#smhi-2026-fill-once-december-2026).
 
-Next: SMHI 2026 fill, storeA.
+Next: storeA, monitor plot and finis, backfill.
 Longer notes are in `docs/`; they will become the GitHub wiki at the end.
 
 ## Terms

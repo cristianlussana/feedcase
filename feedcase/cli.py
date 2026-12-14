@@ -140,19 +140,36 @@ def cmd_download(args: argparse.Namespace) -> int:
                   + " ".join(sorted(fmi.no_elev)))
     else:
         from .providers.smhi import Smhi
+        from .providers.smhi import DAILY, HOURLY
         smhi = Smhi(cfg, http)
+        if args.stations:
+            smhi.only = {s.strip() for s in args.stations.split(",") if s.strip()}
+        table = HOURLY if args.what == "hourly" else DAILY
+        codes = tuple(args.elements or table)
+        bad = [c for c in codes if c not in table]
+        if bad:
+            raise ConfigError(f"SMHI {args.what} elements: {', '.join(table)} (not {', '.join(bad)})")
         first = _hour(args.date_from) if args.date_from and args.what == "hourly" else None
         last = _hour(args.date_to) if args.date_to and args.what == "hourly" else None
+        if args.period == "corrected-archive":
+            if not args.date_from:
+                raise ConfigError("SMHI corrected-archive: give --from (and --to; default: now)")
+            now = dt.datetime.now(dt.timezone.utc).replace(tzinfo=None, minute=0, second=0, microsecond=0)
+            last = last or now
+            if args.what == "daily" and not args.date_to:
+                args.date_to = now.date().isoformat()
         if args.what == "hourly" and args.period == "latest-hour":
-            summary = smhi.latest_hour()
+            summary = smhi.latest_hour(codes)
         elif args.what == "hourly":
-            summary = smhi.hourly_period(args.period, start=first, end=last)
+            summary = smhi.hourly_period(args.period, codes, start=first, end=last)
         else:
             if args.period == "latest-hour":
-                raise ConfigError("SMHI daily values: use --period latest-day or latest-months")
-            summary = smhi.daily(args.period,
+                raise ConfigError("SMHI daily values: use --period latest-day, latest-months or corrected-archive")
+            summary = smhi.daily(args.period, codes,
                                  first=_date(args.date_from) if args.date_from else None,
                                  last=_date(args.date_to) if args.date_to else None)
+        if smhi.failed:
+            print(f"SMHI requests that failed ({len(smhi.failed)}; parameter, station): {smhi.failed[:30]}")
     _print_summary(summary)
     print(f"requests: {http.requests}, retries: {http.retried}")
     return 0
@@ -235,10 +252,13 @@ def main(argv: list[str] | None = None) -> int:
     d.add_argument("--what", required=True, choices=("hourly", "daily"))
     d.add_argument("--from", dest="date_from",
                    help="FMI: first hour YYYY-MM-DDTHH (hourly) or day (daily); "
-                        "SMHI: optional, only write from this hour/day")
+                        "SMHI: optional, only write from this hour/day (corrected-archive: required)")
     d.add_argument("--to", dest="date_to", help="last hour/day (default: --from)")
     d.add_argument("--period", default="latest-hour",
-                   choices=("latest-hour", "latest-day", "latest-months"), help="SMHI period")
+                   choices=("latest-hour", "latest-day", "latest-months", "corrected-archive"),
+                   help="SMHI period (corrected-archive: quality-controlled history, needs --from)")
+    d.add_argument("--elements", nargs="+", help="SMHI: only these elements (e.g. TA RR_1; default: all)")
+    d.add_argument("--stations", help="SMHI: only these station keys, comma-separated (checks)")
     d.add_argument("--path", action="append", metavar="KEY=PATTERN",
                    help="override a configured path (repeatable)")
     d.set_defaults(func=cmd_download)

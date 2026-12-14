@@ -6,6 +6,10 @@ Hourly parameters: TA 1, DD 3, FF 4, UU 6, RR_1 7, PR 9, FG 21.
 - latest-day / latest-months: parameter/{p}.json (active stations) then
   parameter/{p}/station/{key}/period/<period>/data.json for each station (CASE v2 dev
   script, --latest_day / --latest_months).
+- corrected-archive: parameter/{p}/station/{key}/period/corrected-archive/data.csv
+  (quality-controlled history of a station, ends ~3 months before today; new in CASE
+  v3, for the 2026 fill and the backfill). Every station whose period reaches the
+  first day asked is used, active or not.
 Official daily values (new in CASE v3): TAM 2, RR 5, TAN 19, TAX 20, per station.
 Each daily value has from/to (epoch ms) and ref; CASE labels it with the date of
 (to - 1 s): parameter 2 (D 00 -> D+1 00) -> TAM_D; 5 (D 06 -> D+1 06, ref D) ->
@@ -19,6 +23,8 @@ from __future__ import annotations
 
 import datetime as dt
 import logging
+import re
+import time
 from collections import defaultdict
 from concurrent.futures import ThreadPoolExecutor
 from dataclasses import dataclass
@@ -38,6 +44,54 @@ class Station:
     lat: float | None
     lon: float | None
     height: float | None
+    to_ms: float | None = None
+    active: bool = True
+
+
+# corrected-archive CSV data lines (`;`-separated, after a header block):
+#   hourly: 2026-01-01;06:00:00;-5.0;G;;...
+#   daily:  2026-01-01 06:00:01;2026-01-02 06:00:00;2026-01-01;3.4;G;;...
+CSV_HOUR = re.compile(r"^(\d{4}-\d\d-\d\d);(\d\d):(\d\d):(\d\d);([^;]*);([^;]*)")
+CSV_DAY = re.compile(r"^\d{4}-\d\d-\d\d \d\d:\d\d:\d\d;(\d{4}-\d\d-\d\d) (\d\d):(\d\d):(\d\d);"
+                     r"\d{4}-\d\d-\d\d;([^;]*);([^;]*)")
+
+
+def parse_archive_hourly(text: str, start: dt.datetime, end: dt.datetime, quality_ok: set):
+    """[(hour, value)] at minute 00 within start..end, good quality."""
+    out = []
+    a, b = start.strftime("%Y-%m-%d"), end.strftime("%Y-%m-%d")
+    for line in text.splitlines():
+        if not line[:1].isdigit() or not (a <= line[:10] <= b):
+            continue
+        m = CSV_HOUR.match(line)
+        if not m or m.group(3) != "00" or m.group(4) != "00" or m.group(6) not in quality_ok:
+            continue
+        v = _f(m.group(5))
+        if v is None:
+            continue
+        t = dt.datetime.strptime(f"{m.group(1)} {m.group(2)}", "%Y-%m-%d %H")
+        if start <= t <= end:
+            out.append((t, v))
+    return out
+
+
+def parse_archive_daily(text: str, first: dt.date, last: dt.date, quality_ok: set):
+    """[(CASE day, value)]: day = date of (to - 1 s), as for the JSON daily values."""
+    out = []
+    for line in text.splitlines():
+        if not line[:1].isdigit():
+            continue
+        m = CSV_DAY.match(line)
+        if not m or m.group(6) not in quality_ok:
+            continue
+        v = _f(m.group(5))
+        if v is None:
+            continue
+        to = dt.datetime.strptime(f"{m.group(1)} {m.group(2)}:{m.group(3)}:{m.group(4)}", "%Y-%m-%d %H:%M:%S")
+        day = (to - dt.timedelta(seconds=1)).date()
+        if first <= day <= last:
+            out.append((day, v))
+    return out
 
 
 def _f(x):
@@ -58,7 +112,7 @@ def daily_label(to_ms) -> dt.date:
 
 def station_from_json(s: dict) -> Station:
     return Station(str(s.get("key")), _f(s.get("latitude")), _f(s.get("longitude")),
-                   _f(s.get("height")))
+                   _f(s.get("height")), _f(s.get("to")), bool(s.get("active", True)))
 
 
 class Smhi:
@@ -68,6 +122,8 @@ class Smhi:
         self.url = cfg.get("smhi", "url", "https://opendata-download-metobs.smhi.se/api/version/1.0")
         self.parallel = int(cfg.get("smhi", "parallel", 4))
         self.quality_ok = set(cfg.get("smhi", "quality_ok", ["G", "Y", ""]))
+        self.only: set[str] | None = None      # restrict per-station requests (tests, checks)
+        self.failed: list[tuple[int, str]] = []
 
     def _ok(self, v: dict) -> float | None:
         q = v.get("quality") or ""
@@ -111,10 +167,22 @@ class Smhi:
                     rows[(c, t)].append(self._row(st, x))
         return self._write(rows, "hourly", self.cfg)
 
-    def stations(self, param: int) -> list[Station]:
-        """Active stations of a parameter (parameter/{p}.json)."""
+    def stations(self, param: int, since: dt.datetime | None = None,
+                 only: set[str] | None = None) -> list[Station]:
+        """Stations of a parameter (parameter/{p}.json): the active ones, or with `since`
+        every station whose period ends at or after `since` (corrected-archive)."""
         d = self._json(f"parameter/{param}.json") or {}
-        return [station_from_json(s) for s in d.get("station", []) if s.get("active")]
+        out = []
+        for s in d.get("station", []):
+            st = station_from_json(s)
+            if only is not None and st.key not in only:
+                continue
+            if since is None:
+                if s.get("active"):
+                    out.append(st)
+            elif st.active or (st.to_ms is not None and ms_to_utc(st.to_ms) >= since):
+                out.append(st)
+        return out
 
     def _per_station(self, param: int, period: str, stations: list[Station]):
         def one(st):
@@ -122,44 +190,98 @@ class Smhi:
                 d = self._json(f"parameter/{param}/station/{st.key}/period/{period}/data.json")
             except Exception as exc:                   # one station must not stop the rest
                 log.warning("SMHI %s station %s: %s", param, st.key, exc)
+                self.failed.append((param, st.key))
                 return st, []
             return st, (d or {}).get("value") or []
         with ThreadPoolExecutor(max_workers=self.parallel) as ex:
             yield from ex.map(one, stations)
 
+    def _archive(self, param: int, stations: list[Station], parse):
+        """corrected-archive CSV per station; yields (station, parse(text))."""
+        def one(st):
+            try:
+                resp = self.http.get(f"{self.url}/parameter/{param}/station/{st.key}"
+                                     "/period/corrected-archive/data.csv")
+            except Exception as exc:                   # one station must not stop the rest
+                log.warning("SMHI %s station %s corrected-archive: %s", param, st.key, exc)
+                self.failed.append((param, st.key))
+                return st, []
+            if resp.status_code == 404:
+                return st, []
+            resp.encoding = "utf-8"
+            return st, parse(resp.text)
+        with ThreadPoolExecutor(max_workers=self.parallel) as ex:
+            yield from ex.map(one, stations)
+
     def hourly_period(self, period: str = "latest-day", codes=tuple(HOURLY),
                       start: dt.datetime | None = None, end: dt.datetime | None = None) -> dict:
-        """latest-day or latest-months for every active station; optionally only the hours
-        start..end are written."""
-        rows = defaultdict(list)
+        """latest-day, latest-months (active stations) or corrected-archive (every station
+        reaching `start`; start and end needed); optionally only the hours start..end are
+        written. One element at a time (memory)."""
+        summary = {}
         for c in codes:
-            for st, values in self._per_station(HOURLY[c], period, self.stations(HOURLY[c])):
-                for v in values:
-                    x = self._ok(v)
-                    if x is None or v.get("date") is None:
-                        continue
-                    t = ms_to_utc(v["date"])
-                    if t.minute or t.second or (start and t < start) or (end and t > end):
-                        continue
-                    rows[(c, t)].append(self._row(st, x))
-        return self._write(rows, "hourly", self.cfg)
+            rows = defaultdict(list)
+            t0 = time.monotonic()
+            if period == "corrected-archive":
+                if start is None or end is None:
+                    raise ValueError("SMHI corrected-archive: give the first and last hour")
+                sts = self.stations(HOURLY[c], since=start, only=self.only)
+                parse = lambda text: parse_archive_hourly(text, start, end, self.quality_ok)
+                for st, values in self._archive(HOURLY[c], sts, parse):
+                    for t, x in values:
+                        rows[(c, t)].append(self._row(st, x))
+            else:
+                sts = self.stations(HOURLY[c], only=self.only)
+                for st, values in self._per_station(HOURLY[c], period, sts):
+                    for v in values:
+                        x = self._ok(v)
+                        if x is None or v.get("date") is None:
+                            continue
+                        t = ms_to_utc(v["date"])
+                        if t.minute or t.second or (start and t < start) or (end and t > end):
+                            continue
+                        rows[(c, t)].append(self._row(st, x))
+            summary.update(self._write(rows, "hourly", self.cfg))
+            log.info("SMHI %s %s: %d stations, %d hours, %.0f s", period, c, len(sts), len(rows),
+                     time.monotonic() - t0)
+        return summary
 
     # ------------------------------------------------------------- daily
     def daily(self, period: str = "latest-day", codes=tuple(DAILY),
               first: dt.date | None = None, last: dt.date | None = None) -> dict:
-        """Official daily values (2, 5, 19, 20) for every active station, labelled with
-        the CASE convention (date of to - 1 s)."""
-        rows = defaultdict(list)
+        """Official daily values (2, 5, 19, 20), labelled with the CASE convention (date
+        of to - 1 s): active stations (latest-day, latest-months) or every station
+        reaching `first` (corrected-archive; first and last needed)."""
+        summary = {}
         for c in codes:
-            for st, values in self._per_station(DAILY[c], period, self.stations(DAILY[c])):
-                seen = set()
-                for v in values:
-                    x = self._ok(v)
-                    if x is None or v.get("to") is None:
-                        continue
-                    day = daily_label(v["to"])
-                    if (first and day < first) or (last and day > last) or day in seen:
-                        continue
-                    seen.add(day)
-                    rows[(c, day)].append(self._row(st, x))
-        return self._write(rows, "daily", self.cfg)
+            rows = defaultdict(list)
+            t0 = time.monotonic()
+            if period == "corrected-archive":
+                if first is None or last is None:
+                    raise ValueError("SMHI corrected-archive: give the first and last day")
+                since = dt.datetime.combine(first, dt.time())
+                sts = self.stations(DAILY[c], since=since, only=self.only)
+                parse = lambda text: parse_archive_daily(text, first, last, self.quality_ok)
+                for st, values in self._archive(DAILY[c], sts, parse):
+                    seen = set()
+                    for day, x in values:
+                        if day not in seen:
+                            seen.add(day)
+                            rows[(c, day)].append(self._row(st, x))
+            else:
+                sts = self.stations(DAILY[c], only=self.only)
+                for st, values in self._per_station(DAILY[c], period, sts):
+                    seen = set()
+                    for v in values:
+                        x = self._ok(v)
+                        if x is None or v.get("to") is None:
+                            continue
+                        day = daily_label(v["to"])
+                        if (first and day < first) or (last and day > last) or day in seen:
+                            continue
+                        seen.add(day)
+                        rows[(c, day)].append(self._row(st, x))
+            summary.update(self._write(rows, "daily", self.cfg))
+            log.info("SMHI daily %s %s: %d stations, %d days, %.0f s", period, c, len(sts), len(rows),
+                     time.monotonic() - t0)
+        return summary

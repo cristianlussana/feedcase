@@ -53,6 +53,13 @@ Check against CASE v2 with the real FMI replies downloaded on PPI on 2026-12-12
   `parameter/{p}.json`, then `parameter/{p}/station/{key}/period/<period>/data.json`
   per station (CASE v2 dev script; `station-set/all` has no latest-day). About 1200
   requests for the 7 hourly parameters, 4 in parallel (`parallel`), about 2 minutes.
+- `--period corrected-archive` (hourly and daily, needs `--from`, `--to` default now):
+  `parameter/{p}/station/{key}/period/corrected-archive/data.csv`, the
+  quality-controlled history of each station (CSV, a header block then
+  `date;time;value;quality` lines, or `from;to;day;value;quality` for daily values). It
+  ends about 3 months before today. Every station whose period reaches `--from` is
+  asked, active or closed since. Same quality rule and labels as the JSON values. One
+  element at a time; `--elements TA RR_1` and `--stations 98230,188790` restrict it.
 - Daily values are new in CASE v3 (CASE v2 has no SMHI daily downloads). Each value
   has `from`/`to`; the CASE label is the date of `to − 1 s`:
   param 2 (D 00 → D+1 00) → `TAM_D`; param 5 (D 06 → D+1 06, ref D) → `RR_{D+1}`;
@@ -64,6 +71,19 @@ Check against CASE v2 with the real FMI replies downloaded on PPI on 2026-12-12
   sensor height above ground and is not used).
 - Hourly values not at minute 00 are ignored.
 
-Tests use the real replies downloaded on PPI on 2026-12-12 (`tests/data/smhi`). There
-are no CASE v2 SMHI files for 2026 to compare with (the laptop route stopped at
-2025-12-31); 2026 will be filled from `corrected-archive` and `latest-months` later.
+Tests use the real replies downloaded on PPI on 2026-12-12 (`tests/data/smhi`); the
+corrected-archive CSV in the tests is written after the SMHI format (checked on PPI with
+one station before the fill).
+
+### SMHI 2026 fill (once, December 2026)
+
+CASE v2 has SMHI 2026 files only from 4 Aug 2026 (copied from the workstation). CASE v3
+fills the whole year, in this order (later steps win where they overlap):
+1. hourly and daily `corrected-archive` from 2026-01-01 to the end of the archive
+   (about 1 Sep 2026);
+2. hourly and daily `latest-months` (about the last 4 months): where it overlaps the
+   archive (August) the values are the ones CASE v2 got, since CASE v2 used
+   latest-day/latest-months;
+3. `feedcase aggregate --provider smhi` for every day of 2026, then `feedcase monthly`.
+The steps are in the step-0 script `case3_smhi_fill.sh` (logs on Lustre); a run for one
+station into a test root comes first.

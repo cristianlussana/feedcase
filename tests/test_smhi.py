@@ -165,3 +165,96 @@ def test_hourly_latest_day_real(cfg, tmp_path):
     assert len(files) == 25
     assert files[0].name == "smhi_Sweden_TA_2026121109.txt"
     assert files[0].read_text().splitlines()[1] == "SMHI98230;18.0549;59.3417;43.133;-0.7"
+
+
+# corrected-archive CSV as SMHI writes it (header block, then data lines)
+CSV_HOURLY = """Stationsnamn;Stationsnummer;Stationsnät;Mäthöjd (meter över marken)
+Stockholm-Observatoriekullen A;98230;SMHIs stationsnät;2.0
+
+Parameternamn;Beskrivning;Enhet
+Lufttemperatur;momentanvärde, 1 gång/tim;degree celsius
+
+Tidsperiod (fr.o.m);Tidsperiod (t.o.m);Höjd (meter över havet);Latitud (decimalgrader);Longitud (decimalgrader)
+1996-10-01 00:00:00;2026-09-01 06:00:00;43.133;59.3417;18.0549
+
+Datum;Tid (UTC);Lufttemperatur;Kvalitet;;Tidsutsnitt:
+2025-12-31;23:00:00;1.0;G;;Kvalitetskontrollerade historiska data (utom de senaste 3 mån)
+2026-01-01;00:00:00;-2.5;G;;
+2026-01-01;00:30:00;-2.6;G;;
+2026-01-01;01:00:00;-2.7;Y;;
+2026-01-01;02:00:00;-9.9;R;;
+2026-01-01;03:00:00;;G;;
+2026-08-31;23:00:00;14.2;G;;
+"""
+CSV_DAILY = """Stationsnamn;Stationsnummer;Stationsnät;Mäthöjd (meter över marken)
+Stockholm-Observatoriekullen A;98230;SMHIs stationsnät;2.0
+
+Tidsperiod (fr.o.m);Tidsperiod (t.o.m);Höjd (meter över havet);Latitud (decimalgrader);Longitud (decimalgrader)
+1961-01-01 00:00:00;2026-09-01 06:00:00;43.133;59.3417;18.0549
+
+Från Datum Tid (UTC);Till Datum Tid (UTC);Representativt dygn;Nederbördsmängd;Kvalitet;;Tidsutsnitt:
+2025-12-31 06:00:01;2026-01-01 06:00:00;2025-12-31;1.2;G;;Kvalitetskontrollerade historiska data
+2026-01-01 06:00:01;2026-01-02 06:00:00;2026-01-01;0.4;G;;
+2026-01-02 06:00:01;2026-01-03 06:00:00;2026-01-02;5.0;R;;
+"""
+
+
+def test_parse_archive():
+    from feedcase.providers.smhi import parse_archive_daily, parse_archive_hourly
+    q = {"G", "Y", ""}
+    h = parse_archive_hourly(CSV_HOURLY, dt.datetime(2026, 1, 1), dt.datetime(2026, 8, 31, 23), q)
+    assert h == [(dt.datetime(2026, 1, 1, 0), -2.5), (dt.datetime(2026, 1, 1, 1), -2.7),
+                 (dt.datetime(2026, 8, 31, 23), 14.2)]
+    d = parse_archive_daily(CSV_DAILY, dt.date(2026, 1, 1), dt.date(2026, 12, 31), q)
+    # precipitation 06 -> 06 labelled with the end day (date of to - 1 s), as the JSON values
+    assert d == [(dt.date(2026, 1, 1), 1.2), (dt.date(2026, 1, 2), 0.4)]
+
+
+def test_corrected_archive_download(cfg):
+    closed = dict(OLD, key="5", to=ms(dt.datetime(2026, 3, 1)), active=False)     # closed in 2026: used
+    gone = dict(OLD, key="6", to=ms(dt.datetime(2020, 1, 1)), active=False)       # closed before: not asked
+    asked = []
+
+    def route(url, p):
+        if url.endswith("/parameter/1.json"):
+            return J({"station": [STHLM, closed, gone]})
+        if url.endswith("/parameter/5.json"):
+            return J({"station": [STHLM]})
+        asked.append(url)
+        if "/station/98230/period/corrected-archive/data.csv" in url:
+            return FakeResponse(200, CSV_HOURLY if "/parameter/1/" in url else CSV_DAILY)
+        return FakeResponse(404)
+
+    s = Smhi(cfg, FakeHttp(route))
+    out = s.hourly_period("corrected-archive", ("TA",), start=dt.datetime(2026, 1, 1),
+                          end=dt.datetime(2026, 8, 31, 23))
+    assert len(asked) == 2 and not any("/station/6/" in u for u in asked)
+    names = sorted(Path(k).name for k in out)
+    assert names == ["smhi_Sweden_TA_2026010100.txt", "smhi_Sweden_TA_2026010101.txt",
+                     "smhi_Sweden_TA_2026083123.txt"]
+    p = next(Path(k) for k in out if k.endswith("2026010100.txt"))
+    assert p.read_text() == "sourceId;lon;lat;z;value\nSMHI98230;18.0549;59.3417;43.133;-2.5\n"
+    out = s.daily("corrected-archive", ("RR",), first=dt.date(2026, 1, 1), last=dt.date(2026, 8, 31))
+    assert sorted(Path(k).name for k in out) == ["smhi_Sweden_RR_20260101.txt", "smhi_Sweden_RR_20260102.txt"]
+
+
+def test_cli_corrected_archive(cfg, tmp_path, monkeypatch, capsys):
+    from feedcase import http as httpmod
+    from feedcase.cli import main
+
+    def route(url, p):
+        if url.endswith("/parameter/1.json"):
+            return J({"station": [STHLM, dict(ABISKO)]})
+        if "/station/98230/period/corrected-archive/data.csv" in url:
+            return FakeResponse(200, CSV_HOURLY)
+        return FakeResponse(404)
+    fake = FakeHttp(route)
+    monkeypatch.setattr(httpmod.Http, "from_config", classmethod(lambda cls, cfg, auth=None: fake))
+    rc = main(["download", "--config", str(CONFIG), "--path", f"root={tmp_path}/case_real_v3",
+               "--provider", "smhi", "--what", "hourly", "--period", "corrected-archive",
+               "--from", "2026-01-01T00", "--to", "2026-01-31T23", "--elements", "TA",
+               "--stations", "98230"])
+    assert rc == 0
+    assert all("/station/188790/" not in u for u, _ in fake.calls)       # --stations
+    out = capsys.readouterr().out
+    assert "smhi_Sweden_TA_2026010101.txt" in out and "2026083123" not in out

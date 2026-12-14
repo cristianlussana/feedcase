@@ -183,3 +183,67 @@ daily = [
   # smhi 00to00
   { provider = "smhi", input = "TA", fun = "mean", end_hour = 0, out = "TAM", frac = 0.9 },
 ]
+
+[ecad]
+# ECA&D daily series -> ecad_* day files (feedcase ecad build | compare | install;
+# port of case_ecad_archive_by_date.R, see docs/ecad.md). By hand, never in cron.
+# ECA&D folder: one sub-folder per element (unpacked ECA_nonblend_<el>.zip); ECA_latest
+# is a link kept up to date by hand
+source = "/lustre/storeB/project/metkl/senorge2/ECA/ECA_latest"
+elements = ["TG", "TX", "TN", "RR"]
+# ECA&D values are in 0.1 °C / 0.1 mm
+coeff = 0.1
+# files are built here (per release), compared, then installed into raw/day; replaced
+# files go to backup/<release>. Never inside CASE v2.
+staging = "{root}/ecad/staging"
+backup = "{root}/ecad/backup"
+reports = "{root}/ecad/reports"
+# box lon_min, lon_max, lat_min, lat_max (as the R script); groups -> ecad_<name>_*
+box = [3, 35, 54, 72]
+groups = [
+  { name = "Norway", countries = ["NO"] },
+  { name = "Sweden", countries = ["SE"] },
+  { name = "Finland", countries = ["FI"] },
+  { name = "others", exclude = ["NO", "SE", "FI"] },
+]
+
+[ecad.eleids]
+# Guard: every ELEID used must be listed here with the description of elements.txt;
+# a new ELEID or a changed description stops the build (check, then add it here).
+# From the release of 11 Nov 2026, the ELEIDs in the box.
+RR1 = "Precipitation amount unknown interval"
+RR2 = "Precipitation amount morning previous day 06,07,08,09 until morning today (shifted 1 day back by ECA staff)"
+RR3 = "Precipitation amount morning today 06,07,08 until morning next day"
+RR4 = "Sum of 12-hourly precipitation of observations at 06 and 18 UT (2 values). Date of 18 UT"
+RR7 = "Precipitation amount 0 - 0 UT"
+RR9 = "Precipitation amount morning today 06:00 UTC until morning next day"
+RR13 = "Precipitation amount 22-22 or 23-23 UT"
+RR17 = "Precipitation amount from 24 hourly values, 22-21 UT"
+RR19 = "Precipitation amount 0 - 0 local time (with changes to winter and summer time)"
+TG1 = "Mean temperature unknown interval"
+TG3 = "Mean temperature 0-0 UT"
+TG5 = "Mean temperature calculated as average of TN and TX"
+TG6 = "Mean temperature calculated as weighted average of TN, TX and observations at 06, 12 and 18 UT (5 values)"
+TG7 = "Mean temperature calculated as average of 3 or more observations each day"
+TG11 = "Mean temperature 18-18 UT"
+TG15 = "Mean temperature calculated as average of 8 observations"
+TG21 = "Mean temperature calculated as average of 24 hourly values (0 - 0 UTC)"
+TG22 = "Mean temperature calculated as average of 24 hourly values 23-22 UT"
+TG23 = "Mean temperature 0 - 0 local time (with changes to winter and summer time)"
+TN1 = "Minimum temperature unknown interval"
+TN2 = "Minimum temperature 18-18 UT"
+TN3 = "Minimum temperature 0-0 UT"
+TN5 = "Minimum temperature morning previous day 06,07,08 until morning day"
+TN12 = "Minimum temperature within 00-24, 12-12 or 18-18"
+TN13 = "Minimum temperature 0-0 LT based on hourly intervals"
+TN15 = "Minimum temperature 22-22 or 23-23 UT"
+TN17 = "Minimum temperature 22-21 UT"
+TX1 = "Maximum temperature unknown interval"
+TX2 = "Maximum temperature 18-18 UT"
+TX3 = "Maximum temperature 0-0 UT"
+TX5 = "Maximum temperature morning previous day 06,07,08 until morning today (shifted 1 day back by ECA staff)"
+TX6 = "Maximum temperature morning today 06,07,08 until morning next day"
+TX13 = "Maximum temperature within 00-24, 12-12 or 06-06"
+TX14 = "Maximum temperature 0-0 LT based on hourly intervals"
+TX16 = "Maximum temperature 22-22 or 23-23 UT"
+TX19 = "Maximum temperature 22-21 UT"

@@ -73,6 +73,46 @@ def cmd_monthly(args: argparse.Namespace) -> int:
     return 0
 
 
+def cmd_ecad(args: argparse.Namespace) -> int:
+    """ECA&D day files: build into staging, compare, install (by hand)."""
+    import json
+    from . import ecad
+    from .cycle import Busy, Lock
+    need = {"build": ("date_from", "date_to"), "compare": ("release", "ref", "date_from", "date_to"),
+            "install": ("release",)}[args.action]
+    missing = [n for n in need if not getattr(args, n)]
+    if missing:
+        raise ConfigError(f"ecad {args.action}: give " + ", ".join("--" + n.replace("date_", "") for n in missing))
+    cfg = load_config(args.config)
+    cfg.override_paths(args.path or [])
+    cfg.setup_tmp()
+    if args.action == "compare":
+        rep = ecad.compare(cfg, args.release, args.ref, _date(args.date_from), _date(args.date_to))
+        print(json.dumps(rep["counts"], indent=1))
+        for k, v in rep["examples"].items():
+            print(f"{k} (first {min(len(v), 10)} of the listed):")
+            for x in v[:10]:
+                print("  " + x)
+        return 0 if not (rep["counts"].get("different") or rep["counts"].get("only_ref")
+                         or rep["counts"].get("only_staging")) else 2
+    stale = float(cfg.get("ecad", "lock_stale_hours", 24)) * 60
+    try:
+        with Lock(cfg, "ecad", stale):
+            if args.action == "build":
+                summary = ecad.build(cfg, _date(args.date_from), _date(args.date_to), args.elements,
+                                     args.source, args.accept_new)
+                print(json.dumps(summary, indent=1))
+            else:
+                print(json.dumps(ecad.install(cfg, args.release, args.dry_run), indent=1))
+    except Busy as exc:
+        print(f"another ECA&D run is going on: {exc}")
+        return 1
+    except ecad.EcadError as exc:
+        print(f"ECA&D: {exc}")
+        return 1
+    return 0
+
+
 def _month(text: str) -> dt.date:
     try:
         return dt.datetime.strptime(text, "%Y-%m").date()
@@ -237,6 +277,23 @@ def main(argv: list[str] | None = None) -> int:
     a.add_argument("--path", action="append", metavar="KEY=PATTERN",
                    help="override a configured path, e.g. hour01=/x/%%Y/%%m/%%d (repeatable)")
     a.set_defaults(func=cmd_aggregate)
+
+    ec = sub.add_parser("ecad", help="ECA&D day files: build (staging), compare, install")
+    ec.add_argument("action", choices=("build", "compare", "install"))
+    ec.add_argument("--config", required=True, help="TOML configuration file")
+    ec.add_argument("--from", dest="date_from", help="first day YYYY-MM-DD (build, compare)")
+    ec.add_argument("--to", dest="date_to", help="last day YYYY-MM-DD (build, compare)")
+    ec.add_argument("--elements", nargs="+", help="build: TG TX TN RR (default: [ecad] elements)")
+    ec.add_argument("--source", help="build: ECA&D folder (default: [ecad] source)")
+    ec.add_argument("--accept-new", action="store_true",
+                    help="build: go on with ELEIDs not in [ecad.eleids] (warnings only)")
+    ec.add_argument("--release", help="compare, install: release (YYYYMMDD, from date_timestamp.txt)")
+    ec.add_argument("--ref", help="compare: day tree to compare with (read only), e.g. "
+                                  "case_real_v2/raw/day/%%Y/%%m/%%d -> give .../raw/day")
+    ec.add_argument("--dry-run", action="store_true", help="install: only count")
+    ec.add_argument("--path", action="append", metavar="KEY=PATTERN",
+                    help="override a configured path (repeatable)")
+    ec.set_defaults(func=cmd_ecad)
 
     mo = sub.add_parser("monthly", help="monthly files from the daily files (sum/mean/max/min)")
     mo.add_argument("--config", required=True, help="TOML configuration file")

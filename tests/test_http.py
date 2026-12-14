@@ -55,3 +55,10 @@ def test_401_retried_once():
     with pytest.raises(HttpError, match="401"):
         h.get("https://x")
     assert waits == [1]
+
+
+def test_dropped_reply_is_retried():
+    import requests
+    h, waits = make([requests.exceptions.ChunkedEncodingError("Response ended prematurely"),
+                     FakeResponse(200, "ok")])
+    assert h.get("https://x").status_code == 200 and waits == [1] and h.retried == 1

@@ -51,6 +51,7 @@ Status:
   2026 fill, see [docs/providers.md](docs/providers.md#smhi-2026-fill-once-december-2026).
 - **0015** — ECA&D day files (`feedcase ecad build | compare | install`, port of
   `case_ecad_archive_by_date.R`, staging + backup, ELEID guard), see [docs/ecad.md](docs/ecad.md).
+- **0016** — a reply cut off half-way ("Response ended prematurely") is retried.
 
 Next: storeA, monitor plot and finis, backfill.
 Longer notes are in `docs/`; they will become the GitHub wiki at the end.

@@ -72,7 +72,11 @@ class Http:
                     n401 += 1
                 elif resp.status_code not in RETRY_STATUS:
                     raise HttpError(f"{url}: {last}")
-            except (requests.ConnectionError, requests.Timeout) as exc:
+            except (requests.ConnectionError, requests.Timeout,
+                    requests.exceptions.ChunkedEncodingError,
+                    requests.exceptions.ContentDecodingError) as exc:
+                # ChunkedEncodingError = "Response ended prematurely": the server dropped the
+                # connection while sending the reply (Frost v1, 14 Dec 2026)
                 last = f"{type(exc).__name__}: {exc}"
             if attempt + 1 < self.retries:
                 wait = self._wait(attempt, resp)

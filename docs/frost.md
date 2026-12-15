@@ -21,6 +21,12 @@ base has, e.g. 40 of 52 missing Norwegian TA stations on 1 Dec 2026). Which seri
   `[frost] base_typeids`, ranked only for stations base lacks. Ranked can pick another
   series than Frost v0 did (SN85890 PR: ranked = typeid 342 = 1017.2, CASE v2 = typeid
   501 = 1017.4); base-first is equal or better for TA, UU, PR, FF, DD;
+- exceptions per element (`[frost] prefer_hourly_elements`, patch 0017): RR_1 and RR_010
+  ranked first. Whole days 13 and 14 Dec 2026 against CASE v2 (`case3_prefer_check.py`):
+  equal values base / ranked — TA 12248 / 12233 and 12180 / 12162, TA_010 14943 / 14934
+  and 15015 / 15009, PR 4197 / 4174 and 4191 / 4167, RR_1 16584 / 16584 and
+  16037 / 16048 (SN26975: base typeid −504 = 0 before −4 = 0.7 = ranked = CASE v2);
+  UU, FF, DD, RR_010 equal;
 - daily values (`prefer_daily = "ranked"`): ranked first, then base by typeid
   (base-first would change 3 RR values of 1 Dec, e.g. SN26580 typeid −504 = 1.9 instead
   of −4 = 2.2 = CASE v2).

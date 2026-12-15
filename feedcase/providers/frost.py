@@ -12,7 +12,10 @@ CASE v2 (Frost v0) in the checks of 1 and 12 Dec 2026: hourly values ([frost]
 prefer_hourly = "base") base series in the typeid order of the config, ranked only for
 stations base lacks (ranked picks e.g. SN85890 PR typeid 342, CASE v2 has 501); daily
 values (prefer_daily = "ranked") ranked first, then base by typeid (base-first changes
-3 RR values of 1 Dec, e.g. SN26580 typeid -504 instead of -4).
+3 RR values of 1 Dec, e.g. SN26580 typeid -504 instead of -4). Per element exceptions
+for hourly values ([frost] prefer_hourly_elements, CASE codes): RR_1 and RR_010 ranked
+first (13/14 Dec 2026: ranked equal to or better than base for precipitation, e.g.
+SN26975 typeid -4 vs -504; base better for TA, TA_010, PR).
 Kept: sensor 0, the element's standard level (else level not set), quality codes in
 the config (CASE v2: 0, 1, 2, 5, 6, missing).
 Values are rounded half up to the CASE v2 decimals of the element (after removing
@@ -174,6 +177,17 @@ class Frost:
         for key, val in (("prefer_hourly", self.prefer_hourly), ("prefer_daily", self.prefer_daily)):
             if val not in ("base", "ranked"):
                 raise FrostError(f"[frost] {key} must be 'base' or 'ranked', not {val!r}")
+        # hourly exceptions per CASE code -> per Frost elementid
+        by_code = {e.code: e.elementid for e in INSTANT + EXTREMES}
+        by_code["RR_010"] = PT10M.elementid
+        self.prefer_element: dict[str, str] = {}
+        for code, val in (cfg.get("frost", "prefer_hourly_elements", {}) or {}).items():
+            if code not in by_code:
+                raise FrostError(f"[frost] prefer_hourly_elements: {code!r} is not one of "
+                                 + ", ".join(sorted(by_code)) + " (TA_010 follows TA)")
+            if val not in ("base", "ranked"):
+                raise FrostError(f"[frost] prefer_hourly_elements {code}: 'base' or 'ranked', not {val!r}")
+            self.prefer_element[by_code[code]] = val
         self.instant_max_hours = int(cfg.get("frost", "instant_max_hours", 6))
         self.chunk_hours = int(cfg.get("frost", "chunk_hours", 24))
         self.missing_location: set[int] = set()
@@ -215,7 +229,8 @@ class Frost:
             if fine_only and not o.ranked and o.resolution not in FINE:
                 continue
             k = (o.element, o.station, o.time)
-            if k not in out or self._prio(o, prefer or self.prefer_hourly) < self._prio(out[k], prefer or self.prefer_hourly):
+            p = prefer or self.prefer_element.get(o.element) or self.prefer_hourly
+            if k not in out or self._prio(o, p) < self._prio(out[k], p):
                 out[k] = o
         return out
 

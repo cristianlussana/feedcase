@@ -72,8 +72,9 @@ out = "{root}/compare/%Y/%m"
 max_values = 20
 # feedcase compare --explain: stations per Frost v1 request
 explain_stations_per_request = 100
-# days compared by the dailylate cycle (days before today)
-days_back = [1, 7]
+# days compared by the dailylate cycle (days before today); D-2, not D-1: at 00:25 CASE v2
+# has not yet downloaded the last hours of D-1 again (its -2 h run), e.g. RR_1 hour 23
+days_back = [2, 7]
 # Norwegian stations of CASE v2 that Frost v1 does not give, per element (reason
 # "known_frost"; key "all" = every element). Made with case3_known_missing.py from the
 # 12 Dec 2026 comparison: in CASE v2 that day, in no CASE v3 file of 11-13 Dec, and
@@ -113,6 +114,9 @@ qualitycodes = [0, 1, 2, 5, 6, -1]
 endpoints = ["ranked", "base"]
 prefer_hourly = "base"
 prefer_daily = "ranked"
+# hourly exceptions per CASE code (13/14 Dec 2026: ranked equal or better for precipitation,
+# e.g. SN26975 RR_1 typeid -4 vs -504; base better for TA, TA_010, PR)
+prefer_hourly_elements = { RR_1 = "ranked", RR_010 = "ranked" }
 # base series priority when a station has several (typeid, sign ignored)
 # hourly downloads: up to instant_max_hours hours one instant request per hour;
 # longer spans (catch-up) one request per chunk_hours hours (Frost v1: <= 24 h)

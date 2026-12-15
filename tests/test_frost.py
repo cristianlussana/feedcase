@@ -257,3 +257,26 @@ def test_series_choice_hourly_base_daily_ranked(cfg):
     lv = [Obs(1, "air_temperature", None, 501, "PT1H", t, 9.0, loc, False),
           Obs(1, "air_temperature", 200, 999, "PT1H", t, 5.0, loc, False)]
     assert [o.value for o in f.best(lv).values()] == [5.0]
+
+
+def test_series_choice_precipitation_ranked(cfg):
+    """[frost] prefer_hourly_elements: RR_1 ranked first (SN26975 14 Dec 2026: ranked = typeid
+    -4 = 0.7 = CASE v2, base typeid -504 = 0 before -4); other elements stay base first."""
+    from feedcase.providers.frost import FrostError, Obs
+    loc = (10.0, 60.0, 100.0)
+    t = "2026-12-14T16:00:00Z"
+    rr = "sum(precipitation_amount PT1H)"
+    obs = [Obs(26975, rr, 200, None, None, t, 0.7, loc, True),
+           Obs(26975, rr, 200, -504, "PT1H", t, 0.0, loc, False),
+           Obs(26975, rr, 200, -4, "PT1H", t, 0.7, loc, False),
+           Obs(85890, "air_pressure_at_sea_level", None, None, None, t, 1017.2, loc, True),
+           Obs(85890, "air_pressure_at_sea_level", None, 501, "PT1H", t, 1017.4, loc, False)]
+    f = Frost(cfg, FakeHttp(lambda u, p: FakeResponse(404, "")))
+    got = {k[0]: o.value for k, o in f.best(obs, t).items()}
+    assert got == {rr: 0.7, "air_pressure_at_sea_level": 1017.4}
+    cfg.sections["frost"]["prefer_hourly_elements"] = {}
+    got = {k[0]: o.value for k, o in Frost(cfg, None).best(obs, t).items()}
+    assert got[rr] == 0.0
+    cfg.sections["frost"]["prefer_hourly_elements"] = {"TA_010": "ranked"}
+    with pytest.raises(FrostError, match="TA_010 follows TA"):
+        Frost(cfg, None)

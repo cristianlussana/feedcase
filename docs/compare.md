@@ -1,7 +1,8 @@
 # CASE v2 / CASE v3 comparison
 
 `feedcase compare --config ... --from D [--to D2]` (and every night in the `dailylate`
-cycle, for yesterday and 7 days ago) compares every station file with the same name in
+cycle, for 2 and 7 days ago: at 00:25 CASE v2 has not yet downloaded the last hours of
+yesterday again, e.g. RR_1 at 23 UTC) compares every station file with the same name in
 `case_real_v2/raw/{hour01,day}/D` and `case_real_v3/raw/{hour01,day}/D`. CASE v2 is only
 read; only the providers CASE v3 makes are compared (`frost_Norway`, `fmi_Finland`,
 `smhi_Sweden`; `ecad_*` and other CASE v2 files are skipped). A CASE v2 file that cannot

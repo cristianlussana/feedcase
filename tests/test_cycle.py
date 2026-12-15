@@ -193,4 +193,4 @@ def test_dailylate_runs_compare(cfg):
     cfg.sections.setdefault("compare", {})["v2_root"] = str(Path(cfg.paths["root"]).parent / "case_real_v2")
     Cycle(cfg, "dailylate", NOW.replace(hour=0), factories([])).run()
     out = Path(cfg.paths["root"]) / "compare/2026/12"
-    assert (out / "compare_20261211.txt").exists() and (out / "compare_20261205.txt").exists()
+    assert (out / "compare_20261210.txt").exists() and (out / "compare_20261205.txt").exists()

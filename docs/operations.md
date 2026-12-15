@@ -8,7 +8,7 @@ One cron line → one SGE job (`sge/feedcase_cycle.sh`) → one cycle
 | `hourly` | :04 :19 :34 :49 | hours H−2…H, one instant request per hour | hours H−2…H | latest-hour | daily window files of the days touched |
 | `catchup` | 00:40 06:40 12:40 18:40 | the last 72 h, one 24-h interval request per day | the last 72 h | latest-day per active station, 00:40 run only | daily window files of the days touched |
 | `daily` | :25 at 06–12 and 18–20 (as CASE v2) | daily values D−2…D | daily D−3…D | official daily, latest-day (07, 12, 20 UTC runs only) | — |
-| `dailylate` | 00:25 | daily values D−14…D−1 | daily D−14…D−1 | official daily, latest-months | CASE v2 comparison of D−1 and D−7 ([docs/compare.md](compare.md)); old logs deleted |
+| `dailylate` | 00:25 | daily values D−14…D−1 | daily D−14…D−1 | official daily, latest-months | CASE v2 comparison of D−2 and D−7 ([docs/compare.md](compare.md)); old logs deleted |
 | `monthly` | 01:30 | — | — | — | monthly files of the previous and the current month, from the daily files ([docs/aggregation.md](aggregation.md#monthly-files)) |
 
 H = current hour, D = today (UTC). Spans and hours are in `[cycle]` of the config.

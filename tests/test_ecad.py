@@ -140,3 +140,36 @@ def test_compare_and_install(cfg, tmp_path):
     assert back.read_text() == "old\n"
     assert (cfg.folder("day", D1) / "ecad_Norway_TG_20260210.txt").exists()
     assert json.loads((Path(cfg.get("ecad", "backup")) / "20260812/install.json").read_text())[0]["counts"]["removed"] == 1
+
+
+def test_install_twice_and_second_build(cfg, tmp_path):
+    """A second install, or the install of a later build of the same release (e.g. 1850-1956
+    after 1957-2026), never touches the files installed before."""
+    eca = make_eca(tmp_path / "ECA")
+    ecad.build(cfg, D2, D2, ["TG"], str(eca))
+    first = ecad.install(cfg, "20260812")
+    assert first["added"] > 0
+    f = cfg.folder("day", D2) / "ecad_Norway_TG_20260211.txt"
+    before = f.read_text()
+    assert ecad.install(cfg, "20260812") == {}                       # nothing left to install
+    ecad.build(cfg, D1, D1, ["TG"], str(eca))                        # another period, same release
+    second = ecad.install(cfg, "20260812")
+    assert second.get("removed", 0) == 0 and second["added"] > 0
+    assert f.read_text() == before and (cfg.folder("day", D1) / "ecad_Norway_TG_20260210.txt").exists()
+    man = json.loads((Path(cfg.get("ecad", "staging")) / "20260812/manifest.json").read_text())
+    assert all(b.get("installed") for b in man["builds"])
+
+
+def test_install_old_manifest_without_marks(cfg, tmp_path):
+    """Manifest of a build installed before the marks existed: empty staging -> skipped."""
+    eca = make_eca(tmp_path / "ECA")
+    ecad.build(cfg, D2, D2, ["TG"], str(eca))
+    ecad.install(cfg, "20260812")
+    man_p = Path(cfg.get("ecad", "staging")) / "20260812/manifest.json"
+    man = json.loads(man_p.read_text())
+    for b in man["builds"]:
+        b.pop("installed")
+    man_p.write_text(json.dumps(man))
+    c = ecad.install(cfg, "20260812")
+    assert c == {"dates_without_staged_files": 1}
+    assert (cfg.folder("day", D2) / "ecad_Norway_TG_20260211.txt").exists()

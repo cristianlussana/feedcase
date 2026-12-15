@@ -55,6 +55,9 @@ Status:
 - **0017** — Frost hourly RR_1 and RR_010 ranked first (`prefer_hourly_elements`); nightly
   CASE v2 comparison of D−2 and D−7 (was D−1).
 - **0018** — `sge/feedcase_ecad.sh`: ECA&D build, compare, install as SGE jobs.
+- **0019** — `feedcase copyv2` (CASE v2 history into CASE v3, see [docs/history.md](docs/history.md)),
+  `sge/feedcase_run.sh` for long runs; `ecad install` only installs builds not installed
+  yet and never removes files of a date without staged files.
 
 Next: storeA, monitor plot and finis, backfill.
 Longer notes are in `docs/`; they will become the GitHub wiki at the end.

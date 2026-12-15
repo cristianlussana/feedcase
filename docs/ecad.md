@@ -37,7 +37,8 @@ uv run --frozen feedcase ecad install --config $C --release 20260812
 - **compare** compares the staged files with the `ecad_*` files of any day tree (read
   only): identical, different (lines added/removed/changed), only on one side. Report in
   `[ecad] reports`. Exit code 2 if anything differs.
-- **install** moves the staged files into `raw/day`: a file that exists with other content
+- **install** moves the staged files of the builds not installed yet (marked in
+  `manifest.json`) into `raw/day`; a date without staged files is left alone: a file that exists with other content
   is copied to `[ecad] backup/<release>` first; an installed `ecad_*` file of a staged date
   and element that the release no longer has is moved to the backup. Unchanged files are
   left as they are. Other files (frost, fmi, smhi) are never touched.

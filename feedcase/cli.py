@@ -113,6 +113,30 @@ def cmd_ecad(args: argparse.Namespace) -> int:
     return 0
 
 
+def cmd_copyv2(args: argparse.Namespace) -> int:
+    """Copy CASE v2 files into CASE v3 where CASE v3 has none (history)."""
+    import json
+    from .copyv2 import copy_v2
+    from .cycle import Busy, Lock
+    cfg = load_config(args.config)
+    cfg.override_paths(args.path or [])
+    cfg.setup_tmp()
+    try:
+        with Lock(cfg, "copyv2", 72 * 60):
+            s = copy_v2(cfg, _date(args.date_from), _date(args.date_to), args.providers,
+                        tuple(args.kinds), args.dry_run)
+    except Busy as exc:
+        print(f"another copyv2 run is going on: {exc}")
+        return 1
+    print(json.dumps({"total": s["total"], "seconds": s["seconds"]}, indent=1))
+    years = sorted({k.split()[0] for k in s["per_year"]})
+    for y in years:
+        line = ", ".join(f"{k.split(' ', 1)[1]}: {v.get('copied', 0)}/{v.get('in CASE v3 already', 0)}"
+                         for k, v in s["per_year"].items() if k.startswith(y) and not k.endswith("other"))
+        print(f"{y} (copied/already) {line}")
+    return 0
+
+
 def _month(text: str) -> dt.date:
     try:
         return dt.datetime.strptime(text, "%Y-%m").date()
@@ -277,6 +301,17 @@ def main(argv: list[str] | None = None) -> int:
     a.add_argument("--path", action="append", metavar="KEY=PATTERN",
                    help="override a configured path, e.g. hour01=/x/%%Y/%%m/%%d (repeatable)")
     a.set_defaults(func=cmd_aggregate)
+
+    cv = sub.add_parser("copyv2", help="copy CASE v2 frost/fmi/smhi files into CASE v3 where CASE v3 has none")
+    cv.add_argument("--config", required=True, help="TOML configuration file")
+    cv.add_argument("--from", dest="date_from", required=True, help="first day YYYY-MM-DD")
+    cv.add_argument("--to", dest="date_to", required=True, help="last day YYYY-MM-DD")
+    cv.add_argument("--providers", nargs="+", choices=("frost", "fmi", "smhi"), help="default: all three")
+    cv.add_argument("--kinds", nargs="+", choices=("hour01", "day"), default=["hour01", "day"])
+    cv.add_argument("--dry-run", action="store_true", help="only count")
+    cv.add_argument("--path", action="append", metavar="KEY=PATTERN",
+                    help="override a configured path (repeatable)")
+    cv.set_defaults(func=cmd_copyv2)
 
     ec = sub.add_parser("ecad", help="ECA&D day files: build (staging), compare, install")
     ec.add_argument("action", choices=("build", "compare", "install"))

@@ -398,14 +398,18 @@ def _lines(data: bytes):
 def install(cfg: Config, release: str, dry_run: bool = False) -> dict:
     """Move the staged files of a release into the CASE v3 day folders. Every file replaced,
     and every installed ecad_* file of the staged dates and elements that the release no
-    longer has, is moved to backup/<release> first. The staging copy is consumed."""
+    longer has, is moved to backup/<release> first. The staging copy is consumed.
+    Only builds not yet installed are used (manifest), and a date is touched only for the
+    elements that have staged files that day: an empty staging folder (already installed)
+    never removes anything."""
     stage_root = ecad_path(cfg, "staging", "{root}/ecad/staging") / release
     man = json.loads((stage_root / "manifest.json").read_text())
     backup = ecad_path(cfg, "backup", "{root}/ecad/backup") / release
     v2 = Path(cfg.get("compare", "v2_root", "/lustre/storeB/project/metkl/senorge2/case/case_real_v2"))
     c = Counter()
     staged_days = set()
-    for b in man["builds"]:
+    todo = [b for b in man["builds"] if not b.get("installed")]
+    for b in todo:
         for d in days(dt.date.fromisoformat(b["from"]), dt.date.fromisoformat(b["to"])):
             for el in b["elements"]:
                 staged_days.add((d, el))
@@ -414,8 +418,11 @@ def install(cfg: Config, release: str, dry_run: bool = False) -> dict:
         dst = cfg.folder("day", d)
         if dst == v2 or dst.is_relative_to(v2):
             raise ConfigError(f"day folder {dst} is inside CASE v2: never written")
-        els = {el for dd, el in staged_days if dd == d}
         new = {p.name: p for p in src.glob("ecad_*.txt")} if src.is_dir() else {}
+        if not new:                                         # nothing staged (e.g. installed before)
+            c["dates_without_staged_files"] += 1
+            continue
+        els = {m.group("el")[:2] for n in new if (m := NAME.match(n))}
         cur = {p.name: p for p in dst.glob("ecad_*.txt")} if dst.is_dir() else {}
         cur = {n: p for n, p in cur.items() if (m := NAME.match(n)) and m.group("el")[:2] in els}
         bdir = backup / "raw" / "day" / d.strftime("%Y/%m/%d")
@@ -441,6 +448,10 @@ def install(cfg: Config, release: str, dry_run: bool = False) -> dict:
                 dst.mkdir(parents=True, exist_ok=True)
                 os.replace(p, dst / n)
     if not dry_run:
+        now = dt.datetime.now(dt.timezone.utc).isoformat(timespec="seconds")
+        for b in todo:
+            b["installed"] = now
+        _write(stage_root / "manifest.json", json.dumps(man, indent=1))
         rec = backup / "install.json"
         rec.parent.mkdir(parents=True, exist_ok=True)
         hist = json.loads(rec.read_text()) if rec.exists() else []

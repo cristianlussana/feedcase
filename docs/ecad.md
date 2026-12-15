@@ -44,6 +44,19 @@ uv run --frozen feedcase ecad install --config $C --release 20260812
 - Nothing is ever written under `[compare] v2_root` (CASE v2): the configured ECA&D paths
   and the day folders are checked.
 
+## Long runs: SGE
+For long periods run the steps as SGE jobs (`sge/feedcase_ecad.sh`, research-r8.q, 72 h,
+8 GB; the log ends with `exit <code>`):
+```bash
+L=/lustre/storeB/project/metkl/senorge2/case/case_real_v3/log/sge
+qsub -o $L/ecad_build.log   sge/feedcase_ecad.sh build --from 1957-01-01 --to 2026-07-31
+qsub -o $L/ecad_compare.log sge/feedcase_ecad.sh compare --release 20260812 \
+     --ref /lustre/storeB/project/metkl/senorge2/case/case_real_v2/raw/day --from 1957-01-01 --to 2026-07-31
+qsub -o $L/ecad_install.log sge/feedcase_ecad.sh install --release 20260812
+```
+`qstat` shows the job; one ECA&D run at a time (lock `run/cycle_ecad.lock`, a second job
+stops at once). Times on PPI for 1957–2026: build ~2 h, compare ~11 h.
+
 ## ELEID guard
 `[ecad.eleids]` lists every ELEID with its description from `elements.txt`. A build stops
 if a source of the box uses an ELEID that is not listed or whose description changed;

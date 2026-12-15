@@ -54,6 +54,7 @@ Status:
 - **0016** — a reply cut off half-way ("Response ended prematurely") is retried.
 - **0017** — Frost hourly RR_1 and RR_010 ranked first (`prefer_hourly_elements`); nightly
   CASE v2 comparison of D−2 and D−7 (was D−1).
+- **0018** — `sge/feedcase_ecad.sh`: ECA&D build, compare, install as SGE jobs.
 
 Next: storeA, monitor plot and finis, backfill.
 Longer notes are in `docs/`; they will become the GitHub wiki at the end.

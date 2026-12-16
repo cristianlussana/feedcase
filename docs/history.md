@@ -18,7 +18,10 @@ about 2011–2015; hourly Frost DD, FF, PR, RR_1, TA, UU from 2011; 2022: ~186 0
 Copies every CASE v2 file of frost_Norway / fmi_Finland / smhi_Sweden of each day and
 kind (`hour01`, `day`) to the same CASE v3 folder **only if CASE v3 has no file of that
 name** (CASE v3's own files are never replaced; ecad_* and other files are not copied).
-CASE v2 is only read. Copy to `<name>.part`, size check, rename; modification time kept.
+CASE v2 is only read. Plain read/write copy to `<name>.part` (no sendfile: a fast kernel
+copy came out short on Lustre once, 16 Dec 2026), byte check against the original,
+rename; modification time kept. A file that fails twice is skipped and listed in
+`failed.txt`; the run goes on. A rerun skips what is already copied.
 The names copied go to `case_real_v3/copyv2/<run>/copied_<YYYY>.txt` (provenance), with
 `summary.json`. Long periods as an SGE job:
 ```bash

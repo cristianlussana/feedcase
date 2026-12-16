@@ -64,3 +64,23 @@ def test_never_into_case_v2(setup, tmp_path):
     cfg.override_paths([f"root={v2}/raw/v3"])
     with pytest.raises(ConfigError):
         copy_v2(cfg, D, D)
+
+
+def test_failed_copy_is_skipped_not_fatal(setup, monkeypatch):
+    cfg, _ = setup
+    from feedcase import copyv2
+    real = copyv2._copy_checked
+    monkeypatch.setattr(copyv2, "_copy_checked",
+                        lambda src, dst, tries=2: False if "RR" in src.name else real(src, dst, tries))
+    s = copy_v2(cfg, D, D)
+    assert s["total"]["failed"] == 1 and s["total"]["copied"] == 3      # TAM, TAX, hourly TA
+    run = next((Path(cfg.paths["root"]) / "copyv2").iterdir())
+    assert "frost_Norway_RR_19900101.txt" in (run / "failed.txt").read_text()
+    assert not list(cfg.folder("day", D).glob("*.part"))
+
+
+def test_copy_checked_bytes(tmp_path):
+    from feedcase.copyv2 import _copy_checked
+    src = tmp_path / "a.txt"
+    src.write_bytes(b"x" * 6407)
+    assert _copy_checked(src, tmp_path / "b.txt") and (tmp_path / "b.txt").read_bytes() == b"x" * 6407

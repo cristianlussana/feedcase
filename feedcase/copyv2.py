@@ -4,8 +4,10 @@ For every day of the period and each kind (hour01, day), every CASE v2 file of t
 providers (frost_Norway, fmi_Finland, smhi_Sweden; never ecad_* or other files) is copied
 to the CASE v3 folder of the same day, **only if CASE v3 has no file of that name**: what
 CASE v3 wrote itself (from 11 Dec 2026; SMHI 2026 from the archive) is never replaced.
-CASE v2 is only read. Each copy goes to `<name>.part` and is renamed when its size
-matches; the modification time is kept. The names copied are listed per year in
+CASE v2 is only read. Each copy is read and written in plain Python (no sendfile: on
+Lustre a fast kernel copy came out short once, 16 Dec 2026), checked byte for byte against
+the original, then renamed from `<name>.part`; the modification time is kept. A file that
+fails twice is skipped, listed in failed.txt and counted; the run goes on. The names copied are listed per year in
 `{root}/copyv2/<run>/copied_<YYYY>.txt` (which CASE v3 files come from CASE v2), with a
 summary.json.
 """
@@ -32,6 +34,28 @@ def _days(first: dt.date, last: dt.date):
     while d <= last:
         yield d
         d += dt.timedelta(days=1)
+
+
+def _copy_checked(src: Path, dst: Path, tries: int = 2) -> bool:
+    """Plain read/write copy to dst.part, byte check, keep mtime, rename. False if it fails."""
+    part = dst.with_name(dst.name + ".part")
+    for _ in range(tries):
+        try:
+            data = src.read_bytes()
+            if len(data) != src.stat().st_size:
+                continue
+            with open(part, "wb") as f:
+                f.write(data)
+            if part.read_bytes() != data:
+                continue
+            shutil.copystat(src, part)
+            os.replace(part, dst)
+            return True
+        except OSError as exc:
+            log.warning("copyv2: %s: %s", src, exc)
+    if part.exists():
+        part.unlink()
+    return False
 
 
 def copy_v2(cfg: Config, first: dt.date, last: dt.date, providers=None, kinds=KINDS,
@@ -71,12 +95,14 @@ def copy_v2(cfg: Config, first: dt.date, last: dt.date, providers=None, kinds=KI
                     if dry_run:
                         continue
                     dst.mkdir(parents=True, exist_ok=True)
-                    part = dst / (name + ".part")
-                    shutil.copy2(e.path, part)
-                    if part.stat().st_size != e.stat().st_size:
-                        part.unlink()
-                        raise OSError(f"copy of {e.path}: size differs")
-                    os.replace(part, dst / name)
+                    if not _copy_checked(Path(e.path), dst / name):
+                        counts[key]["copied"] -= 1
+                        counts[key]["failed"] += 1
+                        run.mkdir(parents=True, exist_ok=True)
+                        with open(run / "failed.txt", "a") as f:
+                            f.write(f"{e.path}\n")
+                        log.warning("copyv2: %s failed twice, skipped", e.path)
+                        continue
                     if d.year not in lists:
                         run.mkdir(parents=True, exist_ok=True)
                         lists[d.year] = open(run / f"copied_{d.year}.txt", "a")

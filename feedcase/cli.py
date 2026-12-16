@@ -129,6 +129,8 @@ def cmd_copyv2(args: argparse.Namespace) -> int:
         print(f"another copyv2 run is going on: {exc}")
         return 1
     print(json.dumps({"total": s["total"], "seconds": s["seconds"]}, indent=1))
+    if s["total"].get("failed"):
+        print(f"{s['total']['failed']} files could not be copied: see case_real_v3/copyv2/<run>/failed.txt")
     years = sorted({k.split()[0] for k in s["per_year"]})
     for y in years:
         line = ", ".join(f"{k.split(' ', 1)[1]}: {v.get('copied', 0)}/{v.get('in CASE v3 already', 0)}"

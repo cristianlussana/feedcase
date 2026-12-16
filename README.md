@@ -58,6 +58,8 @@ Status:
 - **0019** — `feedcase copyv2` (CASE v2 history into CASE v3, see [docs/history.md](docs/history.md)),
   `sge/feedcase_run.sh` for long runs; `ecad install` only installs builds not installed
   yet and never removes files of a date without staged files.
+- **0020** — copyv2: plain read/write copy with a byte check and one retry; a failed file
+  is skipped and listed, not fatal.
 
 Next: storeA, monitor plot and finis, backfill.
 Longer notes are in `docs/`; they will become the GitHub wiki at the end.

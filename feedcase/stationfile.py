@@ -79,11 +79,14 @@ class Row:
 
 
 def read_station_file(path: str | os.PathLike) -> list[Row]:
-    """Read a station file. Raises ValueError if the header or a line is wrong."""
+    """Read a station file. Raises ValueError if the header or a line is wrong.
+    An empty file (0 bytes, e.g. some CASE v2 files copied by copyv2) has no stations."""
     path = Path(path)
     with open(path, encoding="utf-8") as f:
         lines = f.read().splitlines()
-    if not lines or lines[0].strip() != HEADER:
+    if not lines:
+        return []
+    if lines[0].strip() != HEADER:
         raise ValueError(f"{path}: header is not '{HEADER}'")
     rows = []
     for n, line in enumerate(lines[1:], start=2):

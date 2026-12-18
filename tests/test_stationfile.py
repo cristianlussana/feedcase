@@ -74,6 +74,16 @@ def test_read_rejects_bad_files(tmp_path):
         read_station_file(bad)
 
 
+def test_empty_file_has_no_stations(tmp_path):
+    # CASE v2 has some 0-byte files (e.g. smhi_Sweden_UU_2022070421.txt), copied by copyv2
+    empty = tmp_path / "empty.txt"
+    empty.write_text("")
+    assert read_station_file(empty) == []
+    stats = update_station_file(empty, [_r("A", 1.0)])
+    assert stats.written
+    assert read_station_file(empty) == [_r("A", 1.0)]
+
+
 def _r(sid, value, lon=10.0):
     return Row.from_values(sid, lon, 60.0, 100, value)
 

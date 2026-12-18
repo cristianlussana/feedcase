@@ -60,6 +60,9 @@ Status:
   yet and never removes files of a date without staged files.
 - **0020** — copyv2: plain read/write copy with a byte check and one retry; a failed file
   is skipped and listed, not fatal.
+- **0021** — DMI (Denmark) stream `dmi`: `dmi_Denmark_*` hourly files (TA, UU, PR, FF, DD,
+  FG, RR_1, TAX_1, TAN_1), TAN/TAX from the 12-h extremes, window and monthly files; in
+  every cycle; `feedcase download --provider dmi`. See [docs/providers.md](docs/providers.md#dmi-metobs-open-data-no-key-new-in-case-v3-december-2026).
 
 Next: storeA, monitor plot and finis, backfill.
 Longer notes are in `docs/`; they will become the GitHub wiki at the end.

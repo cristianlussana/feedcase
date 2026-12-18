@@ -20,6 +20,15 @@ log = "{root}/log/%Y/%m"
 frost = "frost_Norway"
 fmi = "fmi_Finland"
 smhi = "smhi_Sweden"
+dmi = "dmi_Denmark"
+
+[dmi]
+# DMI open data metObs (raw observations), no key; see feedcase/providers/dmi.py and the
+# project doc case_v3_dmi_design.md. Area = the CASE box: lon_min, lat_min, lon_max, lat_max
+url = "https://opendataapi.dmi.dk/v2/metObs"
+bbox = [3, 54, 35, 72]
+# observations per request (DMI maximum 300000; a full reply is asked again in two halves)
+limit = 300000
 
 [http]
 # timeouts in seconds; retries for timeouts, 429 and 5xx (wait Retry-After, else backoff)
@@ -57,6 +66,7 @@ smhi_catchup_hours = [0]  # catchup: SMHI latest-day per station (~1200 requests
 daily_days = 3            # daily: Frost daily D-2..D
 fmi_daily_days = 4        # daily: FMI daily D-3..D
 smhi_daily_hours = [7, 12, 20]   # daily: SMHI official daily only in these runs (UTC)
+dmi_daily_days = 3        # daily: DMI TAN/TAX D-2..D (12-hour extremes at 06 and 18 UTC)
 late_days = 14            # dailylate: D-14..D-1
 alert_runs = 3            # ALERT after this many hourly runs with 0 stations
 # monthly cycle: months done (2 = previous and current)
@@ -186,6 +196,16 @@ daily = [
   { provider = "smhi", input = "TA", fun = "min", end_hour = 18, out = "TAN", frac = 0.9 },
   # smhi 00to00
   { provider = "smhi", input = "TA", fun = "mean", end_hour = 0, out = "TAM", frac = 0.9 },
+  # dmi 06to06 (as fmi/smhi; DMI has no official daily RR, TAM, TAMRR)
+  { provider = "dmi", input = "TA", fun = "mean", end_hour = 6, out = "TAMRR", frac = 0.9 },
+  { provider = "dmi", input = "TA", fun = "max", end_hour = 6, out = "TAXRR", frac = 0.9 },
+  { provider = "dmi", input = "TA", fun = "min", end_hour = 6, out = "TANRR", frac = 0.9 },
+  { provider = "dmi", input = "RR_1", fun = "sum", end_hour = 6, out = "RR", frac = 0.9 },
+  # dmi 18to18
+  { provider = "dmi", input = "TA", fun = "max", end_hour = 18, out = "TAX", frac = 0.9 },
+  { provider = "dmi", input = "TA", fun = "min", end_hour = 18, out = "TAN", frac = 0.9 },
+  # dmi 00to00
+  { provider = "dmi", input = "TA", fun = "mean", end_hour = 0, out = "TAM", frac = 0.9 },
 ]
 
 [ecad]

@@ -36,7 +36,8 @@ LOCK_GROUP = {"hourly": "hourly", "catchup": "hourly", "daily": "daily", "dailyl
 # elements watched for the ALERT file (0 stations in `alert_runs` hourly runs in a row)
 WATCH = {"frost": ("TA", "UU", "PR", "FF", "DD", "RR_1"),
          "fmi": ("TA", "UU", "PR", "FF", "DD", "RR_1"),
-         "smhi": ("TA", "UU", "PR", "FF", "DD", "RR_1")}
+         "smhi": ("TA", "UU", "PR", "FF", "DD", "RR_1"),
+         "dmi": ("TA", "UU", "PR", "FF", "DD", "RR_1")}
 
 
 class Busy(RuntimeError):
@@ -142,6 +143,9 @@ class Cycle:
             return Frost(self.cfg, http)
         if name == "fmi":
             return make_fmi(self.cfg, http)
+        if name == "dmi":
+            from .providers.dmi import Dmi
+            return Dmi(self.cfg, http)
         from .providers.smhi import Smhi
         return Smhi(self.cfg, http)
 
@@ -186,6 +190,9 @@ class Cycle:
             out["smhi"] = self.step("smhi", "latest-hour", lambda p: p.latest_hour())
         elif smhi_period:
             out["smhi"] = self.step("smhi", smhi_period, lambda p: p.hourly_period(smhi_period))
+        if "dmi" in self.cfg.providers:
+            out["dmi"] = self.step("dmi", f"hourly {a:%Y-%m-%dT%H}..{b:%Y-%m-%dT%H}",
+                                   lambda p: p.hourly(a, b))
         for prov, summary in out.items():
             touched = {self._hour_of(path) for path in summary} - {None}
             t0 = time.monotonic()
@@ -216,17 +223,23 @@ class Cycle:
         smhi = "latest-day" if self.H.hour in self.opt("smhi_catchup_hours", [0]) else None
         self._hourly(int(self.opt("catchup_hours", 72)), smhi)
 
-    def _daily(self, frost_days: tuple[int, int], fmi_days: tuple[int, int], smhi_period):
+    def _daily(self, frost_days: tuple[int, int], fmi_days: tuple[int, int], smhi_period,
+               dmi_days: tuple[int, int] | None = None):
+        dmi_days = dmi_days or frost_days
         f0, f1 = (self.D - dt.timedelta(days=k) for k in frost_days)
         m0, m1 = (self.D - dt.timedelta(days=k) for k in fmi_days)
         self.step("frost", f"daily {f0}..{f1}", lambda p: p.daily(f0, f1))
         self.step("fmi", f"daily {m0}..{m1}", lambda p: p.daily(m0, m1))
         if smhi_period:
             self.step("smhi", f"daily {smhi_period}", lambda p: p.daily(smhi_period))
+        if "dmi" in self.cfg.providers:
+            d0, d1 = (self.D - dt.timedelta(days=k) for k in dmi_days)
+            self.step("dmi", f"daily {d0}..{d1}", lambda p: p.daily(d0, d1))
 
     def run_daily(self):
         smhi = "latest-day" if self.H.hour in self.opt("smhi_daily_hours", [7, 12, 20]) else None
-        self._daily((int(self.opt("daily_days", 3)) - 1, 0), (int(self.opt("fmi_daily_days", 4)) - 1, 0), smhi)
+        self._daily((int(self.opt("daily_days", 3)) - 1, 0), (int(self.opt("fmi_daily_days", 4)) - 1, 0), smhi,
+                    (int(self.opt("dmi_daily_days", 3)) - 1, 0))
 
     def run_dailylate(self):
         n = int(self.opt("late_days", 14))

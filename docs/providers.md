@@ -87,3 +87,39 @@ fills the whole year, in this order (later steps win where they overlap):
 3. `feedcase aggregate --provider smhi` for every day of 2026, then `feedcase monthly`.
 The steps are in the step-0 script `case3_smhi_fill.sh` (logs on Lustre); a run for one
 station into a test root comes first.
+
+## DMI (metObs open data, no key; new in CASE v3, December 2026)
+
+`https://opendataapi.dmi.dk/v2/metObs/collections/{station,observation}/items`; no key
+(fair use: 500 requests per 5 s, HTTP 429 above); one parameter per request; area = the
+CASE box (`[dmi] bbox`). Raw observations (not quality controlled; DMI's quality-controlled
+climateData uses the Danish local day and hourly means, so it is not used). Decided
+18 Dec 2026 (project doc `case_v3_dmi_design.md`): every station owner, values as DMI
+delivers them (no range checks; e.g. UU 101.76 → 102), rounded to the CASE v2 decimals
+(TA, PR, FF, FG, RR_1, TAX_1, TAN_1, TAN, TAX 1; UU, DD 0); trace code −0.1 → 0.
+
+| CASE | DMI parameter | file |
+|---|---|---|
+| TA, UU, PR | `temp_dry`, `humidity`, `pressure_at_sea` at HH:00 | `dmi_Denmark_{EL}_%Y%m%d%H` |
+| FF, DD | `wind_speed`, `wind_dir` (10-min means; DD 0 = calm) at HH:00 | |
+| FG | `wind_max` (highest 3-s gust in the last 10 min, as FMI) at HH:00 | |
+| RR_1 | `precip_past1h` stamped HH (HH−1 → HH) | |
+| TAX_1, TAN_1 | `temp_max/min_past1h` stamped HH | |
+| TAX, TAN | max/min of `temp_max/min_past12h` at D 06 and D 18 (both needed; 18 → 18 ending D) | `dmi_Denmark_{EL}_%Y%m%d` |
+| RR, TAM, TAMRR, … | window files from the hourly files (as FMI/SMHI) | `…_{HH}to{HH}_…` |
+
+Station id `DMI<stationId>` (e.g. `DMI06180`); lon/lat from the observation; z =
+`stationHeight` of the station-list entry valid at the observation time. A stamp is the
+end of its period. A reply that reaches `limit` is asked again in two halves (by hour).
+
+Step 0 on PPI (18 Dec 2026, test day 16 Dec): 396 DMI stations in the box, 222 active
+(Synop 73, Pluvio 67, manual snow 81); stations with a value at 12 UTC: TA 65, UU 60, PR 55,
+FF/DD 61, FG 59, RR_1 104, TAX_1/TAN_1 61; 12-h extremes at 06 and 18 UTC for 59–61
+stations (also every 3 h as rolling values); `precip_past24h`: no values (no official
+daily RR); values arrive 1–2 min after the hour; precip_past1h = sum of the six 10-min
+values ending at HH (815 of 815); climateData hourly = metObs hourly at 2 stations.
+Tests use these replies (`tests/data/dmi`).
+
+By hand: `uv run --frozen feedcase download --config ... --provider dmi --what hourly
+--from 2026-12-16T00 --to 2026-12-16T23` (`--what daily --from 2026-12-16`; `--elements`).
+History (metObs bulk zips per month, from 1953) comes later.

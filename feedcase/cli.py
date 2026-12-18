@@ -187,6 +187,20 @@ def cmd_download(args: argparse.Namespace) -> int:
             summary = frost.daily(_date(args.date_from), _date(args.date_to or args.date_from))
         if frost.missing_location:
             print(f"Frost v1 stations without a location (not written): {sorted(frost.missing_location)}")
+    elif args.provider == "dmi":
+        from .providers.dmi import DAILY as DMI_DAILY, HOURLY as DMI_HOURLY, Dmi
+        dmi = Dmi(cfg, http)
+        table = DMI_HOURLY if args.what == "hourly" else DMI_DAILY
+        codes = tuple(args.elements or table)
+        bad = [c for c in codes if c not in table]
+        if bad:
+            raise ConfigError(f"DMI {args.what} elements: {', '.join(table)} (not {', '.join(bad)})")
+        if args.what == "hourly":
+            summary = dmi.hourly(_hour(args.date_from), _hour(args.date_to or args.date_from), codes)
+        else:
+            summary = dmi.daily(_date(args.date_from), _date(args.date_to or args.date_from), codes)
+        if dmi.no_height:
+            print(f"DMI stations without a height in the station list: {' '.join(sorted(dmi.no_height))}")
     elif args.provider == "fmi":
         from .providers.fmi import Fmi
         dem = None
@@ -298,7 +312,7 @@ def main(argv: list[str] | None = None) -> int:
     a.add_argument("--config", required=True, help="TOML configuration file")
     a.add_argument("--from", dest="date_from", type=_date, required=True, help="first day D")
     a.add_argument("--to", dest="date_to", type=_date, help="last day D (default: --from)")
-    a.add_argument("--provider", nargs="+", help="frost, fmi, smhi (default: all)")
+    a.add_argument("--provider", nargs="+", help="frost, fmi, smhi, dmi (default: all)")
     a.add_argument("--window", nargs="+", type=int, help="end hours, e.g. 6 18 0 (default: all)")
     a.add_argument("--path", action="append", metavar="KEY=PATTERN",
                    help="override a configured path, e.g. hour01=/x/%%Y/%%m/%%d (repeatable)")
@@ -342,7 +356,7 @@ def main(argv: list[str] | None = None) -> int:
 
     d = sub.add_parser("download", help="download Frost v1, FMI or SMHI data (CASE v2 files)")
     d.add_argument("--config", required=True, help="TOML configuration file")
-    d.add_argument("--provider", required=True, choices=("frost", "fmi", "smhi"))
+    d.add_argument("--provider", required=True, choices=("frost", "fmi", "smhi", "dmi"))
     d.add_argument("--what", required=True, choices=("hourly", "daily"))
     d.add_argument("--from", dest="date_from",
                    help="FMI: first hour YYYY-MM-DDTHH (hourly) or day (daily); "
@@ -351,7 +365,7 @@ def main(argv: list[str] | None = None) -> int:
     d.add_argument("--period", default="latest-hour",
                    choices=("latest-hour", "latest-day", "latest-months", "corrected-archive"),
                    help="SMHI period (corrected-archive: quality-controlled history, needs --from)")
-    d.add_argument("--elements", nargs="+", help="SMHI: only these elements (e.g. TA RR_1; default: all)")
+    d.add_argument("--elements", nargs="+", help="SMHI, DMI: only these elements (e.g. TA RR_1; default: all)")
     d.add_argument("--stations", help="SMHI: only these station keys, comma-separated (checks)")
     d.add_argument("--path", action="append", metavar="KEY=PATTERN",
                    help="override a configured path (repeatable)")
@@ -380,7 +394,7 @@ def main(argv: list[str] | None = None) -> int:
     _setup_logging()
     if args.command == "aggregate" and args.date_to is None:
         args.date_to = args.date_from
-    if args.command == "download" and args.provider in ("frost", "fmi") and not args.date_from:
+    if args.command == "download" and args.provider in ("frost", "fmi", "dmi") and not args.date_from:
         p.error(f"{args.provider} downloads need --from")
     try:
         return args.func(args)

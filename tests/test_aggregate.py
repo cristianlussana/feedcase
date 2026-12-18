@@ -139,7 +139,7 @@ def test_aggregate_cli_writes_case_v2_names(tmp_path, capsys):
 def test_daily_config_errors(tmp_path):
     base = (REPO / "config" / "case_v3_storeB.toml").read_text().split("\n[aggregate]")[0]
     p = tmp_path / "c.toml"
-    for entry, msg in [('provider = "dmi", input = "TA", fun = "mean", end_hour = 6, out = "X"', "unknown provider"),
+    for entry, msg in [('provider = "xyz", input = "TA", fun = "mean", end_hour = 6, out = "X"', "unknown provider"),
                        ('provider = "fmi", input = "TA", fun = "median", end_hour = 6, out = "X"', "fun"),
                        ('provider = "fmi", input = "TA", fun = "mean", end_hour = 24, out = "X"', "end_hour"),
                        ('provider = "fmi", input = "TA", fun = "mean", out = "X"', "lacks")]:

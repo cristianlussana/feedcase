@@ -68,7 +68,7 @@ class Fake:
 
 
 def factories(calls, failing=(), stations=1):
-    return {n: (lambda cfg, n=n: Fake(cfg, n, calls, n in failing, stations)) for n in ("frost", "fmi", "smhi")}
+    return {n: (lambda cfg, n=n: Fake(cfg, n, calls, n in failing, stations)) for n in ("frost", "fmi", "smhi", "dmi")}
 
 
 def test_days_touched():
@@ -128,7 +128,7 @@ def test_failure_does_not_stop_the_others(cfg):
     calls = []
     rc = Cycle(cfg, "hourly", NOW, factories(calls, failing=("frost",))).run()
     assert rc == 1
-    assert [c[0] for c in calls] == ["frost", "fmi", "smhi"]
+    assert [c[0] for c in calls] == ["frost", "fmi", "smhi", "dmi"]
 
 
 def test_lock_busy_and_stale(cfg):

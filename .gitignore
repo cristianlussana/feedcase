@@ -10,3 +10,4 @@ __pycache__/
 # never commit credentials
 *.cfg.local
 credentials*
+*.patch

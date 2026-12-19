@@ -271,3 +271,12 @@ TX13 = "Maximum temperature within 00-24, 12-12 or 06-06"
 TX14 = "Maximum temperature 0-0 LT based on hourly intervals"
 TX16 = "Maximum temperature 22-22 or 23-23 UT"
 TX19 = "Maximum temperature 22-21 UT"
+
+[monitor]
+out_dir = "/lustre/storeB/project/metkl/senorge2/lab/case3_monitor"
+staging_dir = "/lustre/storeB/project/metkl/senorge2/lab/.case3_monitor_tmp"
+cache_dir = "/lustre/storeB/project/metkl/senorge2/case/case_real_v3/monitor"
+hourly_window_days = 7
+daily_window_days = 30
+compare_v2 = true
+providers = ["frost_Norway", "fmi_Finland", "smhi_Sweden", "dmi_Denmark"]

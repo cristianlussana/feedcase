@@ -1,0 +1,144 @@
+"""feedcase monitor: counts (missing vs empty files, incremental store), summary and
+comparison parsers, status levels, and a full run that draws every figure."""
+
+import datetime as dt
+from pathlib import Path
+
+import pandas as pd
+import pytest
+
+from feedcase.config import load_config
+from feedcase.monitor.run import provider_status, run_monitor
+from feedcase.monitor.store import (MonitorSettings, count_stations, parse_compare_text,
+                                    parse_summary_line, update_hourly_counts)
+from feedcase.names import daily_path, hourly_path
+from feedcase.stationfile import Row, write_station_file
+
+ROOT = Path(__file__).resolve().parents[1]
+CONFIG = ROOT / "config" / "case_v3_storeB.toml"
+NOW = dt.datetime(2026, 12, 20, 12, 10)
+
+
+@pytest.fixture
+def cfg(tmp_path):
+    c = load_config(CONFIG)
+    c.override_paths([f"root={tmp_path}/case_real_v3"])
+    v2 = tmp_path / "case_real_v2"
+    (v2 / "raw").mkdir(parents=True)
+    m = c.sections["monitor"]
+    m.update(out_dir=str(tmp_path / "lab/case3_monitor"), staging_dir=str(tmp_path / "lab/.tmp"),
+             cache_dir="{root}/monitor", hourly_window_days=2, daily_window_days=5,
+             baseline_days=3, jobs_days=3, compare_days=3)
+    c.sections["compare"]["v2_root"] = str(v2)
+    return c
+
+
+def rows(n, value=1.0):
+    return [Row.from_values(f"X{i}", 5 + i * 0.1, 60 + i * 0.05, 10, value) for i in range(n)]
+
+
+def test_count_missing_empty_and_lines(tmp_path):
+    assert count_stations(tmp_path / "none.txt") is None
+    (tmp_path / "e.txt").write_text("")
+    assert count_stations(tmp_path / "e.txt") == 0
+    write_station_file(tmp_path / "f.txt", rows(3))
+    assert count_stations(tmp_path / "f.txt") == 3
+
+
+def test_parse_summary_line():
+    line = ("2026-12-19T10:04:05 2026-12-19T10:08:10 hourly rc=1 "
+            "frost[hourly 2026-12-19T08..2026-12-19T10]=ok/req12/retry1/files33/lines9000/240s "
+            "dmi[hourly 2026-12-19T08..2026-12-19T10]=FAIL/req3/retry0/files0/lines0/2s")
+    steps = parse_summary_line(line)
+    assert [s["provider"] for s in steps] == ["frost", "dmi"]
+    assert steps[0]["what"] == "hourly" and steps[0]["retry"] == 1 and steps[0]["ok"]
+    assert not steps[1]["ok"] and steps[0]["secs"] == 245 and steps[0]["rc"] == 1
+    assert parse_summary_line("2026-12-19T01:30:00 2026-12-19T01:31:00 monthly rc=0")[0]["provider"] == ""
+    assert parse_summary_line("garbage") == []
+
+
+def test_parse_compare_text():
+    text = ("frost    hour01 TA                  24   16000     200    8000      150   5.300    116  "
+            "5/30/0/190  0\nsmhi     hour01 TA   0 0 0 0 0   0.000 0  0/0/24/0  24\n")
+    r = parse_compare_text(text)
+    assert r[0]["prov"] == "frost" and r[0]["unknown"] == 190 and r[0]["max"] == 5.3
+    assert r[1]["nofile"] == 24
+
+
+def test_hourly_store_incremental(cfg):
+    s = MonitorSettings.from_config(cfg)
+    t = dt.datetime(2026, 12, 20, 10)
+    write_station_file(hourly_path(cfg, "frost", "TA", t), rows(5))
+    df = update_hourly_counts(cfg, s, NOW)
+    got = df[(df["time"] == pd.Timestamp(t)) & (df["provider"] == "frost") & (df["element"] == "TA")]
+    assert int(got["n_v3"].iloc[0]) == 5 and pd.isna(got["n_v2"].iloc[0])
+    miss = df[(df["provider"] == "fmi") & (df["element"] == "TA")]
+    assert miss["n_v3"].isna().all()          # missing file = empty cell
+    assert (s.cache_dir / "hour01_202612.csv").is_file()
+    # old counts are not redone: change an old file, the stored count stays
+    old = dt.datetime(2026, 12, 18, 3)
+    write_station_file(hourly_path(cfg, "frost", "TA", old), rows(2))
+    s.recount_hours = 1
+    df = update_hourly_counts(cfg, s, NOW)
+    o = df[(df["time"] == pd.Timestamp(old)) & (df["provider"] == "frost") & (df["element"] == "TA")]
+    assert pd.isna(o["n_v3"].iloc[0])
+    s.recount_hours = 72
+    df = update_hourly_counts(cfg, s, NOW)
+    o = df[(df["time"] == pd.Timestamp(old)) & (df["provider"] == "frost") & (df["element"] == "TA")]
+    assert int(o["n_v3"].iloc[0]) == 2
+
+
+def test_status_levels():
+    now = NOW
+    t = pd.Timestamp(now - dt.timedelta(hours=3)).floor("h")
+    hourly = pd.DataFrame({"time": [t], "provider": ["frost"], "element": ["TA"],
+                           "n_v3": [300], "baseline": [1000.0], "ratio": [0.3]})
+    fresh = pd.DataFrame({"run": [pd.Timestamp(now)], "provider": ["frost"], "element": ["TA"],
+                          "newest": [t], "lag_h": [1.5]})
+    jobs = pd.DataFrame(columns=["provider", "ok", "what", "end", "start", "retry"])
+    s = provider_status("frost", hourly, jobs, fresh, [], now)
+    assert s["level"] == "critical" and "50 %" in s["reasons"][0]
+    hourly["ratio"] = 0.95
+    assert provider_status("frost", hourly, jobs, fresh, [], now)["level"] == "ok"
+    fresh["lag_h"] = 4.0
+    assert provider_status("frost", hourly, jobs, fresh, [], now)["level"] == "warning"
+
+
+def test_full_run_draws_everything(cfg, tmp_path):
+    v2raw = Path(cfg.sections["compare"]["v2_root"]) / "raw"
+    t = dt.datetime(2026, 12, 18, 0)
+    while t <= dt.datetime(2026, 12, 20, 11):
+        for prov, n in (("frost", 20), ("fmi", 8), ("dmi", 5)):
+            for el in ("TA", "RR_1"):
+                p = hourly_path(cfg, prov, el, t)
+                write_station_file(p, rows(n - (t.hour == 5), value=t.hour - 5))
+                if prov == "frost" and el == "TA":
+                    q = v2raw / "hour01" / f"{t:%Y/%m/%d}" / p.name
+                    write_station_file(q, rows(n - 3))
+        t += dt.timedelta(hours=1)
+    for k in range(6):
+        d = dt.date(2026, 12, 14 + k)
+        write_station_file(daily_path(cfg, "frost", "RR", d), rows(15, 2.0))
+        write_station_file(daily_path(cfg, "dmi", "RR", d, "06to06"), rows(4, 1.0))
+    log = Path(cfg.paths["root"]) / "log"
+    log.mkdir(parents=True)
+    (log / "summary_202612.txt").write_text(
+        "2026-12-20T10:04:00 2026-12-20T10:08:00 hourly rc=0 "
+        "frost[hourly 2026-12-20T08..2026-12-20T10]=ok/req12/retry1/files33/lines9000/240s\n"
+        "2026-12-20T11:04:00 2026-12-20T11:06:00 hourly rc=1 "
+        "dmi[hourly 2026-12-20T09..2026-12-20T11]=FAIL/req3/retry0/files0/lines0/2s\n")
+    cmpdir = Path(cfg.paths["root"]) / "compare/2026/12"
+    cmpdir.mkdir(parents=True)
+    (cmpdir / "compare_20261218.txt").write_text(
+        "frost    hour01 TA 24 16000 200 8000 150 5.300 116  5/30/0/190  0\n")
+    written = run_monitor(cfg, NOW)
+    out = Path(cfg.sections["monitor"]["out_dir"])
+    names = {p.name for p in written}
+    for n in ("index.html", "status.png", "heat_hourly_frost.png", "heat_daily_dmi.png",
+              "v2v3_hourly.png", "compare_history.png", "jobs.png", "freshness_TA.png",
+              "map_coverage_TA.png", "map_values_RR.png", "map_avail_RR_1.png"):
+        assert n in names and (out / n).stat().st_size > 0
+    page = (out / "index.html").read_text()
+    assert "heat_hourly_smhi.png" in page and "CASE v3 monitor" in page
+    assert not list(Path(cfg.sections["monitor"]["staging_dir"]).glob("*.part*"))
+    run_monitor(cfg, NOW + dt.timedelta(hours=2))   # second run on the stored tables

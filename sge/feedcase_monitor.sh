@@ -20,7 +20,7 @@ export UV_LINK_MODE=copy
 
 echo "$(date -u +%Y-%m-%dT%H:%M:%S) start: feedcase monitor"
 cd "$REPO"
-uv run --frozen --with matplotlib python -m feedcase.monitor.run "$CONFIG"
-rc=$?
+rc=0
+uv run --frozen feedcase monitor --config "$CONFIG" || rc=$?
 echo "$(date -u +%Y-%m-%dT%H:%M:%S) end: exit $rc"
 exit $rc

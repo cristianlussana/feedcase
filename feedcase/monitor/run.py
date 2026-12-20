@@ -1,66 +1,235 @@
+"""feedcase monitor: update the monitor tables, draw the figures, write index.html.
+
+Run as ``feedcase monitor --config <toml>`` (or ``python -m feedcase.monitor.run <toml>``).
+Only reads CASE v3 / CASE v2 files; writes into ``[monitor] cache_dir`` and ``out_dir``.
+"""
+
 from __future__ import annotations
 
 import datetime as dt
-import tomllib
+import html
+import logging
+import os
 from pathlib import Path
 
-from .collect import (
-    collect_daily_counts,
-    collect_hourly_counts,
-    parse_summary_logs,
-    save_csv,
-)
-from .plots import (
-    plot_health_overview,
-    plot_provider_daily,
-    plot_provider_hourly,
-)
+import pandas as pd
+
+from ..config import Config, load_config
+from . import plots
+from .store import (MonitorSettings, add_ratio, availability, read_alerts, read_compare,
+                    read_jobs, read_stations, update_daily_counts, update_freshness,
+                    update_hourly_counts)
+
+log = logging.getLogger("feedcase.monitor")
+
+# CASE v3 vs CASE v2 small multiples and comparison history
+V2_HOURLY = [("frost", "TA", ""), ("frost", "RR_1", ""), ("frost", "UU", ""), ("frost", "PR", ""),
+             ("fmi", "TA", ""), ("smhi", "TA", "")]
+V2_DAILY = [("frost", "RR", ""), ("frost", "TAN", ""), ("frost", "TAX", ""),
+            ("frost", "TAMRR", "06to06"), ("fmi", "RR", ""), ("dmi", "TAN", "")]
+CMP_SERIES = [("frost", "hour01", "TA"), ("frost", "hour01", "UU"), ("frost", "hour01", "PR"),
+              ("frost", "hour01", "RR_1"), ("frost", "day", "RR"), ("frost", "day", "TAN"),
+              ("frost", "day", "TAX")]
 
 
-def run_monitor(config_path: Path) -> list[Path]:
-    with config_path.open("rb") as f:
-        cfg = tomllib.load(f)
+def provider_status(prov: str, hourly: pd.DataFrame, jobs: pd.DataFrame, fresh: pd.DataFrame,
+                    alerts: list[str], now: dt.datetime, element: str = "TA") -> dict:
+    """Traffic light of one provider: ok / warning / critical, with the reasons."""
+    crit, warn, lines = [], [], []
+    stamp = pd.Timestamp(now)
+    f = fresh[(fresh["provider"] == prov) & (fresh["element"] == element)]
+    if f.empty:
+        crit.append(f"no {element} file in the window")
+    else:
+        lag = float(f.sort_values("run")["lag_h"].iloc[-1])
+        lines.append(f"newest {element}: {lag:.1f} h old")
+        if lag > 6:
+            crit.append(f"newest {element} file {lag:.1f} h old")
+        elif lag > 3:
+            warn.append(f"newest {element} file {lag:.1f} h old")
+    t = (stamp - pd.Timedelta(hours=3)).floor("h")
+    h = hourly[(hourly["provider"] == prov) & (hourly["element"] == element) & (hourly["time"] == t)]
+    if not h.empty and pd.notna(h["n_v3"].iloc[0]):
+        n, base = int(h["n_v3"].iloc[0]), h["baseline"].iloc[0]
+        lines.append(f"{element} {t:%d %H}Z: {n} st. (median {base:.0f})")
+        r = h["ratio"].iloc[0]
+        if pd.notna(r) and r < 0.5:
+            crit.append(f"{element} stations {n} < 50 % of median")
+        elif pd.notna(r) and r < 0.8:
+            warn.append(f"{element} stations {n} < 80 % of median")
+    if not jobs.empty:
+        j = jobs[jobs["provider"] == prov]
+        okh = j[j["ok"] & j["what"].isin(["hourly", "catchup"])]
+        if not okh.empty:
+            age = (stamp - okh["end"].max()).total_seconds() / 3600
+            lines.append(f"last ok hourly step: {age:.1f} h ago")
+            if age > 3:
+                crit.append(f"no ok hourly step for {age:.1f} h")
+        day = j[j["start"] >= stamp - pd.Timedelta(hours=24)]
+        nf, nr = int((~day["ok"]).sum()), int(day["retry"].sum())
+        lines.append(f"24 h: {nf} failed steps, {nr} retries")
+        if nf:
+            warn.append(f"{nf} failed steps in 24 h")
+    a = [x for x in alerts if prov in x or x.split(":")[-1].strip().startswith(prov)]
+    if a:
+        crit.append(f"{len(a)} ALERT lines")
+    level = "critical" if crit else "warning" if warn else "ok"
+    return {"provider": prov, "level": level, "reasons": crit + warn, "lines": lines}
 
-    mon = cfg["monitor"]
-    v3_root = Path(cfg["paths"]["root"])
-    v3_raw = v3_root / "raw"
-    v2_raw = (
-        Path("/lustre/storeB/project/metkl/senorge2/case/case_real_v2/raw")
-        if mon.get("compare_v2", True)
-        else None
-    )
-    if v2_raw and not v2_raw.exists():
-        v2_raw = None
 
-    out_dir = Path(mon["out_dir"])
-    staging_dir = Path(mon["staging_dir"])
-    cache_dir = Path(mon["cache_dir"])
-    providers = mon.get("providers", ["frost_Norway", "fmi_Finland", "smhi_Sweden", "dmi_Denmark"])
+def write_index(out: Path, staging: Path, now: dt.datetime, status: list[dict],
+                sections: list[tuple[str, list[str]]], alerts: list[str]) -> Path:
+    colors = {"ok": "#0aac23", "warning": "#fbb315", "critical": "#dc3c3d"}
+    icons = {"ok": "&#10003;", "warning": "!", "critical": "&#10007;"}
+    rows = "".join(
+        f"<tr><td><span class='dot' style='background:{colors[s['level']]}'>{icons[s['level']]}</span>"
+        f" <b>{html.escape(s['provider'])}</b></td><td>{s['level']}</td>"
+        f"<td>{'<br>'.join(html.escape(x) for x in s['reasons']) or '&ndash;'}</td>"
+        f"<td>{'<br>'.join(html.escape(x) for x in s['lines'])}</td></tr>" for s in status)
+    nav = " · ".join(f"<a href='#{t.split()[0].lower()}'>{html.escape(t)}</a>" for t, _ in sections)
+    body = "".join(
+        f"<h2 id='{t.split()[0].lower()}'>{html.escape(t)}</h2>"
+        + "".join(f"<a href='{n}'><img src='{n}' alt='{html.escape(n)}' loading='lazy'></a>" for n in imgs)
+        for t, imgs in sections)
+    al = ("<h2>ALERT</h2><pre>" + html.escape("\n".join(alerts)) + "</pre>") if alerts else ""
+    page = f"""<!DOCTYPE html>
+<html lang="en"><head><meta charset="utf-8"><meta http-equiv="refresh" content="900">
+<title>CASE v3 monitor</title>
+<style>
+body{{font-family:system-ui,sans-serif;margin:24px;color:#191919;background:#f9f9f9}}
+h1{{margin:0 0 4px}} h2{{margin-top:32px;border-bottom:1px solid #ddd;padding-bottom:4px}}
+.sub{{color:#666}} table{{border-collapse:collapse;background:#fff}}
+td,th{{padding:6px 12px;border-bottom:1px solid #eee;text-align:left;vertical-align:top;font-size:14px}}
+.dot{{display:inline-block;width:20px;height:20px;border-radius:50%;color:#fff;text-align:center;
+font-weight:bold;line-height:20px}} img{{max-width:100%;display:block;margin:12px 0;background:#fff}}
+.maps img{{display:inline-block;max-width:49%}} pre{{background:#fff;padding:8px}}
+</style></head><body>
+<h1>CASE v3 monitor</h1>
+<div class="sub">feedcase · updated {now:%Y-%m-%d %H:%M} UTC · page reloads every 15 min · {nav}</div>
+<h2 id="status">Status</h2>
+<table><tr><th>provider</th><th>level</th><th>why</th><th>facts</th></tr>{rows}</table>
+{al}{body}
+</body></html>
+"""
+    staging.mkdir(parents=True, exist_ok=True)
+    tmp = staging / "index.html.part"
+    tmp.write_text(page, encoding="utf-8")
+    final = out / "index.html"
+    os.replace(tmp, final)
+    return final
 
-    now_utc = dt.datetime.now(dt.timezone.utc)
-    hourly_rows = collect_hourly_counts(
-        v3_raw, v2_raw, providers, int(mon.get("hourly_window_days", 7)), now_utc
-    )
-    daily_rows = collect_daily_counts(
-        v3_raw, v2_raw, providers, int(mon.get("daily_window_days", 30)), now_utc.date()
-    )
-    save_csv(cache_dir / "counts_hour01.csv", hourly_rows)
-    save_csv(cache_dir / "counts_day.csv", daily_rows)
 
-    summary_records = parse_summary_logs(v3_root / "log", days=2, now_utc=now_utc)
-    alerts = sorted(p.name for p in (v3_root / "log").glob("ALERT_*.txt"))
+def run_monitor(cfg: Config, now: dt.datetime | None = None) -> list[Path]:
+    now = (now or dt.datetime.now(dt.timezone.utc)).replace(tzinfo=None)
+    s = MonitorSettings.from_config(cfg)
+    st, out = s.staging_dir, s.out_dir
+    written: list[Path] = []
 
-    written = [plot_health_overview(summary_records, alerts, staging_dir, out_dir, now_utc)]
-    for prov in providers:
-        written.append(plot_provider_hourly(hourly_rows, prov, staging_dir, out_dir))
-        written.append(plot_provider_daily(daily_rows, prov, staging_dir, out_dir))
+    hourly = add_ratio(update_hourly_counts(cfg, s, now), ["provider", "element"], hour_of_day=True)
+    daily = add_ratio(update_daily_counts(cfg, s, now), ["provider", "element", "window"],
+                      hour_of_day=False)
+    jobs = read_jobs(cfg, s, now)
+    cmp = read_compare(cfg, s, now)
+    fresh = update_freshness(cfg, s, hourly, now)
+    alerts = read_alerts(cfg, now)
+    log.info("monitor: %d hourly, %d daily counts, %d job steps, %d compare rows",
+             len(hourly), len(daily), len(jobs), len(cmp))
+
+    status = [provider_status(p, hourly, jobs, fresh, alerts, now) for p in s.providers]
+    written.append(plots.status_figure(status, st, out, "status.png"))
+
+    # B heatmaps
+    hstart = pd.Timestamp(now - dt.timedelta(days=s.hourly_window_days))
+    dstart = pd.Timestamp(now.date() - dt.timedelta(days=s.daily_window_days))
+    heat = []
+    for p, pre in s.providers.items():
+        h = hourly[(hourly["provider"] == p) & (hourly["time"] >= hstart)]
+        els = [e for e in s.hourly_elements if h[h["element"] == e]["n_v3"].notna().any()]
+        heat.append(plots.heatmap(h, els or s.hourly_elements, "time", "element",
+                                  f"{pre}: hourly files, last {s.hourly_window_days} days",
+                                  st, out, f"heat_hourly_{p}.png", hourly=True))
+        d = daily[(daily["provider"] == p) & (daily["date"] >= dstart)].copy()
+        d["row"] = d["element"] + d["window"].map(lambda w: f" {w}" if w else "")
+        rows = [r for r in dict.fromkeys(d.sort_values(["element", "window"])["row"])
+                if d[d["row"] == r]["n_v3"].notna().any()]
+        heat.append(plots.heatmap(d, rows or ["RR"], "date", "row",
+                                  f"{pre}: daily files, last {s.daily_window_days} days",
+                                  st, out, f"heat_daily_{p}.png", hourly=False))
+    written += heat
+
+    # C CASE v3 vs CASE v2
+    v2 = [plots.v3_v2_lines(hourly[hourly["time"] >= hstart], [x for x in V2_HOURLY if x[0] in s.providers],
+                            "time", "Stations per hourly file: CASE v3 and CASE v2", st, out, "v2v3_hourly.png"),
+          plots.v3_v2_lines(daily[daily["date"] >= dstart], [x for x in V2_DAILY if x[0] in s.providers],
+                            "date", "Stations per daily file: CASE v3 and CASE v2", st, out, "v2v3_daily.png"),
+          plots.compare_history(cmp, CMP_SERIES, st, out, "compare_history.png")]
+    written += v2
+
+    # D, E
+    ops = [plots.jobs_figure(jobs, s.expected_jobs, st, out, "jobs.png"),
+           plots.freshness_figure(fresh, "TA", st, out, "freshness_TA.png"),
+           plots.freshness_figure(fresh, "RR_1", st, out, "freshness_RR_1.png")]
+    written += ops
+
+    # F maps
+    maps = []
+    T = (now - dt.timedelta(hours=3)).replace(minute=0, second=0, microsecond=0)
+    D = now.date() - dt.timedelta(days=1)
+
+    def stations(kind, el, when, v2root=False, window=""):
+        frames = []
+        for p, pre in s.providers.items():
+            if kind == "hour01":
+                name = f"{pre}_{el}_{when:%Y%m%d%H}.txt"
+                folder = (s.v2_raw / "hour01" / f"{when:%Y/%m/%d}") if v2root else cfg.folder("hour01", when)
+            else:
+                w = window(p) if callable(window) else window
+                name = f"{pre}_{el}{'_' + w if w else ''}_{when:%Y%m%d}.txt"
+                folder = (s.v2_raw / "day" / f"{when:%Y/%m/%d}") if v2root else cfg.folder("day", when)
+            df = read_stations(folder / name)
+            if df is not None:
+                frames.append(df.assign(provider=p))
+        return pd.concat(frames, ignore_index=True) if frames else pd.DataFrame(
+            columns=["sourceId", "lon", "lat", "value", "provider"])
+
+    ta3 = stations("hour01", "TA", T)
+    ta2 = stations("hour01", "TA", T, v2root=True) if s.v2_raw else None
+    maps.append(plots.map_coverage(ta3, ta2, f"TA {T:%Y-%m-%d %H} UTC: CASE v3 vs CASE v2",
+                                   st, out, "map_coverage_TA.png"))
+    rr3 = stations("day", "RR", D)
+    rr2 = stations("day", "RR", D, v2root=True) if s.v2_raw else None
+    maps.append(plots.map_coverage(rr3, rr2, f"Daily RR {D}: CASE v3 vs CASE v2",
+                                   st, out, "map_coverage_RR.png"))
+    maps.append(plots.map_values(ta3, f"TA {T:%Y-%m-%d %H} UTC (CASE v3)", "°C", st, out,
+                                 "map_values_TA.png", cmap="RdBu_r", center=0.0))
+    rrd = stations("day", "RR", D, window=lambda p: "06to06" if p == "dmi" else "")
+    maps.append(plots.map_values(rrd, f"Daily RR {D} (CASE v3; DMI: 06to06)", "mm", st, out,
+                                 "map_values_RR.png", cmap="Blues", vmin=0,
+                                 vmax=max(5.0, float(rrd["value"].quantile(0.98)) if len(rrd) else 5.0)))
+    hours = 24 * s.hourly_window_days
+    for el in ("TA", "RR_1"):
+        av = availability(cfg, s, el, T, hours)
+        maps.append(plots.map_availability(
+            av, f"{el}: share of the last {s.hourly_window_days} days with a value (to {T:%d %b %H} UTC)",
+            st, out, f"map_avail_{el}.png"))
+    written += maps
+
+    def names(ps):
+        return [p.name for p in ps]
+    sections = [("Overview", ["status.png"]),
+                ("Completeness (heatmaps)", names(heat)),
+                ("CASE v2 comparison", names(v2)),
+                ("Jobs and freshness", names(ops)),
+                ("Maps", names(maps))]
+    written.append(write_index(out, st, now, status, sections, alerts))
     return written
 
 
 def main(argv: list[str] | None = None) -> int:
     import sys
     args = argv if argv is not None else sys.argv[1:]
-    cfg = Path(args[0]) if args else Path("config/case_v3_storeB.toml")
+    cfg = load_config(args[0] if args else "config/case_v3_storeB.toml")
+    cfg.setup_tmp()
     for p in run_monitor(cfg):
         print(f"wrote {p}")
     return 0

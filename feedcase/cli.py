@@ -291,6 +291,18 @@ def cmd_compare(args: argparse.Namespace) -> int:
     return 0
 
 
+def cmd_monitor(args: argparse.Namespace) -> int:
+    """Monitor tables, figures and index.html (see feedcase/monitor)."""
+    from .monitor.run import run_monitor
+    cfg = load_config(args.config)
+    cfg.override_paths(args.path or [])
+    cfg.setup_tmp()
+    now = _hour(args.now) if args.now else None
+    for p in run_monitor(cfg, now):
+        print(f"wrote {p}")
+    return 0
+
+
 def _setup_logging() -> None:
     import logging
     logging.basicConfig(level=logging.INFO, stream=sys.stderr,
@@ -383,6 +395,11 @@ def main(argv: list[str] | None = None) -> int:
     cp.set_defaults(func=cmd_compare)
 
     from .cycle import CYCLES
+    mn = sub.add_parser("monitor", help="monitor figures and index.html ([monitor] in the config)")
+    mn.add_argument("--config", required=True)
+    mn.add_argument("--path", action="append", help="KEY=PATTERN path override")
+    mn.add_argument("--now", help="UTC time YYYY-MM-DDTHH (tests, reruns)")
+    mn.set_defaults(func=cmd_monitor)
     c = sub.add_parser("cycle", help="run one operational cycle (" + ", ".join(CYCLES) + ")")
     c.add_argument("name", choices=CYCLES)
     c.add_argument("--config", required=True, help="TOML configuration file")

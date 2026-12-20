@@ -64,7 +64,7 @@ Status:
   FG, RR_1, TAX_1, TAN_1), TAN/TAX from the 12-h extremes, window and monthly files; in
   every cycle; `feedcase download --provider dmi`. See [docs/providers.md](docs/providers.md#dmi-metobs-open-data-no-key-new-in-case-v3-december-2026).
 
-Next: storeA, monitor plot and finis, backfill.
+Monitor page: docs/monitor.md. Next: storeA, finis.
 Longer notes are in `docs/`; they will become the GitHub wiki at the end.
 
 ## Terms

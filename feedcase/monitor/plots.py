@@ -1,362 +1,341 @@
+"""Monitor figures (matplotlib, PNG). Every function gets tables, draws one figure
+and writes it atomically (staging file, then rename into the output folder)."""
+
 from __future__ import annotations
 
-import datetime as dt
-import math
 import os
 from pathlib import Path
-from typing import Any
 
 import matplotlib
+
 matplotlib.use("Agg")
-import matplotlib.dates as mdates
-import matplotlib.pyplot as plt
-import matplotlib.ticker as mticker
-import numpy as np
+import matplotlib.dates as mdates  # noqa: E402
+import matplotlib.pyplot as plt  # noqa: E402
+import numpy as np  # noqa: E402
+import pandas as pd  # noqa: E402
+from matplotlib.colors import LinearSegmentedColormap  # noqa: E402
 
-from .collect import DAY_VARS, HOUR_VARS
+# palette (validated categorical slots and status colours of the dataviz reference)
+SERIES = ["#257de0", "#f47230", "#00b894", "#f2a600", "#ee7fac", "#008a17", "#6a4ce2"]
+GOOD, WARN, SERIOUS, CRIT = "#0aac23", "#fbb315", "#f18a59", "#dc3c3d"
+INK, INK2, GRID, NEUTRAL = "#191919", "#666666", "#e6e6e6", "#efefef"
+MISSING = "#3a3a3a"
+PROVIDER_COLOR = {"frost": SERIES[0], "fmi": SERIES[1], "smhi": SERIES[2], "dmi": SERIES[3]}
+V3, V2 = SERIES[0], SERIES[1]
+# ratio to the 30-day median: red (0) -> neutral (1) -> blue (>1)
+RATIO_CMAP = LinearSegmentedColormap.from_list(
+    "ratio", [(0.0, CRIT), (0.35, SERIOUS), (0.6, WARN), (0.78, NEUTRAL), (0.88, NEUTRAL), (1.0, "#519ced")])
+RATIO_CMAP = RATIO_CMAP.with_extremes(bad=MISSING)
+FRAC_CMAP = LinearSegmentedColormap.from_list("frac", ["#cce3fd", "#519ced", "#1757ac", "#0e3d7e"])
+DPI = 110
 
-PROVIDER_TITLES = {
-    "frost_Norway": "Frost v1 — Norway (frost_Norway)",
-    "fmi_Finland": "FMI — Finland (fmi_Finland)",
-    "smhi_Sweden": "SMHI — Sweden (smhi_Sweden)",
-    "dmi_Denmark": "DMI — Denmark (dmi_Denmark)",
-}
 
-
-def _apply_style() -> None:
+def style() -> None:
     plt.rcParams.update({
-        "font.family": "DejaVu Sans",
-        "font.size": 12,
-        "axes.titlesize": 13,
-        "axes.labelsize": 11.5,
-        "xtick.labelsize": 10.5,
-        "ytick.labelsize": 10.5,
-        "axes.facecolor": "#f8fafc",
-        "figure.facecolor": "#ffffff",
-        "axes.edgecolor": "#cbd5e1",
-        "axes.linewidth": 1.0,
-        "axes.spines.top": True,
-        "axes.spines.right": True,
-        "grid.color": "#e2e8f0",
-        "grid.linewidth": 0.8,
-        "xtick.color": "#334155",
-        "ytick.color": "#334155",
-        "xtick.direction": "out",
-        "ytick.direction": "out",
-        "xtick.major.size": 5,
-        "ytick.major.size": 5,
-        "xtick.minor.size": 2.5,
-        "xtick.major.width": 1.0,
-        "ytick.major.width": 1.0,
+        "font.family": "DejaVu Sans", "font.size": 10, "axes.titlesize": 11,
+        "axes.titleweight": "bold", "axes.titlelocation": "left",
+        "axes.edgecolor": "#cccccc", "axes.labelcolor": INK2, "axes.grid": True,
+        "grid.color": GRID, "grid.linewidth": 0.7, "xtick.color": INK2, "ytick.color": INK2,
+        "axes.spines.top": False, "axes.spines.right": False, "legend.frameon": False,
+        "lines.linewidth": 1.6, "figure.facecolor": "white", "axes.facecolor": "white",
+        "text.color": INK,
     })
 
 
-def _atomic_savefig(fig: plt.Figure, staging_dir: Path, out_dir: Path, name: str) -> Path:
-    staging_dir.mkdir(parents=True, exist_ok=True)
-    out_dir.mkdir(parents=True, exist_ok=True)
-    tmp_path = staging_dir / f"{name}.part.png"
-    final_path = out_dir / name
-    fig.savefig(tmp_path, dpi=140, facecolor="white")
+def save(fig, staging: Path, out: Path, name: str) -> Path:
+    staging.mkdir(parents=True, exist_ok=True)
+    out.mkdir(parents=True, exist_ok=True)
+    tmp = staging / (name + ".part.png")
+    fig.savefig(tmp, dpi=DPI, bbox_inches="tight")
     plt.close(fig)
-    os.replace(tmp_path, final_path)
-    return final_path
+    final = out / name
+    os.replace(tmp, final)
+    return final
 
 
-def _grid_shape(n: int, ncols: int = 2) -> tuple[int, int]:
-    ncols = min(ncols, max(1, n))
-    nrows = math.ceil(n / ncols)
-    return nrows, ncols
+def _time_axis(ax, days: float) -> None:
+    step = 1 if days <= 10 else 2 if days <= 20 else 7
+    ax.xaxis.set_major_locator(mdates.DayLocator(interval=step))
+    ax.xaxis.set_major_formatter(mdates.DateFormatter("%d %b"))
 
 
-def _style_y_axis(ax: plt.Axes, values_list: list[np.ndarray]) -> None:
-    ax.yaxis.set_major_locator(mticker.MaxNLocator(nbins=5, integer=True))
-    ax.grid(True, which="major", linestyle="-", alpha=0.9)
-    ax.grid(True, which="minor", linestyle=":", alpha=0.55)
-    ax.set_axisbelow(True)
-
-    non_empty = [v[~np.isnan(v)] for v in values_list if v.size > 0 and np.any(~np.isnan(v))]
-    if non_empty:
-        valid = np.concatenate(non_empty)
-        vmin, vmax = float(np.min(valid)), float(np.max(valid))
-        span = max(vmax - vmin, max(6.0, 0.08 * max(vmax, 1.0)))
-        lo = max(0.0, math.floor(vmin - 0.20 * span))
-        hi = math.ceil(vmax + 0.24 * span)
-        if hi <= lo:
-            hi = lo + 6.0
-        ax.set_ylim(lo, hi)
+def _empty(ax, text="no data") -> None:
+    ax.text(0.5, 0.5, text, ha="center", va="center", color=INK2, transform=ax.transAxes)
+    ax.set_xticks([]); ax.set_yticks([])
 
 
-def _format_bottom_row(axes_flat: np.ndarray, n_active: int, ncols: int, xlabel: str) -> None:
-    for idx in range(n_active):
-        is_bottom = (idx + ncols) >= n_active
-        ax = axes_flat[idx]
-        ax.tick_params(axis="x", which="both", labelbottom=is_bottom)
-        if is_bottom:
-            ax.set_xlabel(xlabel, fontsize=11, color="#475569", labelpad=6)
-
-
-def plot_health_overview(
-    records: list[dict[str, Any]],
-    alerts: list[str],
-    staging_dir: Path,
-    out_dir: Path,
-    now_utc: dt.datetime,
-) -> Path:
-    _apply_style()
-    cycles = ["hourly", "catchup", "daily", "dailylate", "monthly"]
-    fig, ax = plt.subplots(figsize=(13.0, 4.6))
-    fig.subplots_adjust(left=0.13, right=0.96, top=0.73, bottom=0.17)
-    y_pos = np.arange(len(cycles))
-
-    max_total = 1
-    stats = []
-    for cyc in cycles:
-        sub = [r for r in records if r["cycle"] == cyc]
-        ok = sum(1 for r in sub if r["rc"] == 0 and r["retries"] == 0)
-        retried = sum(1 for r in sub if r["rc"] == 0 and r["retries"] > 0)
-        bad = sum(1 for r in sub if r["rc"] != 0)
-        total = ok + retried + bad
-        max_total = max(max_total, total)
-        stats.append((ok, retried, bad, total))
-
-    for i, (ok, retried, bad, total) in enumerate(stats):
-        ax.barh(i, ok, height=0.56, color="#16a34a", label="OK (rc=0)" if i == 0 else "")
-        ax.barh(i, retried, left=ok, height=0.56, color="#eab308", label="OK with retry" if i == 0 else "")
-        ax.barh(i, bad, left=ok + retried, height=0.56, color="#dc2626", label="Failed (rc!=0)" if i == 0 else "")
-        ax.text(
-            total + max_total * 0.018,
-            i,
-            f"{total} runs   (retry: {retried},  fail: {bad})",
-            va="center",
-            fontsize=11,
-            color="#1e293b",
-        )
-
-    ax.set_xlim(0, max_total * 1.36)
-    ax.xaxis.set_major_locator(mticker.MaxNLocator(nbins=8, integer=True))
-    ax.set_yticks(y_pos)
-    ax.set_yticklabels(cycles, fontweight="bold", fontsize=12, color="#0f172a")
+# ------------------------------------------------------------------ B heatmaps
+def heatmap(df: pd.DataFrame, rows: list[str], tcol: str, rowcol: str, title: str,
+            staging: Path, out: Path, name: str, hourly: bool) -> Path:
+    """Rows = elements, columns = hours/days; colour = n_v3 / 30-day median.
+    Dark cell = no file."""
+    style()
+    times = sorted(df[tcol].unique())
+    fig, ax = plt.subplots(figsize=(13, 0.38 * max(len(rows), 3) + 1.6))
+    if not times or df.empty:
+        _empty(ax)
+        return save(fig, staging, out, name)
+    piv = df.pivot_table(index=rowcol, columns=tcol, values="ratio", aggfunc="first", dropna=False)
+    piv = piv.reindex(index=rows, columns=times)
+    m = np.ma.masked_invalid(piv.to_numpy(dtype=float))
+    x = mdates.date2num(pd.to_datetime(times))
+    step = (x[1] - x[0]) if len(x) > 1 else 1.0
+    edges = np.append(x - step / 2, x[-1] + step / 2)
+    im = ax.pcolormesh(edges, np.arange(len(rows) + 1), m, cmap=RATIO_CMAP, vmin=0, vmax=1.3,
+                       shading="flat", edgecolors="white", linewidth=0.3 if len(x) < 100 else 0)
+    ax.set_yticks(np.arange(len(rows)) + 0.5, rows)
     ax.invert_yaxis()
-    ax.set_xlabel("Completed jobs in last 48 hours", fontsize=11.5, color="#334155")
-    ax.grid(True, axis="x", which="major", linestyle="-", alpha=0.9)
-    ax.set_axisbelow(True)
-
-    alert_note = f"ALERTS: {len(alerts)}" if alerts else "Alerts: 0"
-    fig.suptitle(
-        f"CASE v3 (feedcase) Operational Health  —  {now_utc:%Y-%m-%d %H:%M UTC}   [{alert_note}]",
-        fontsize=15,
-        fontweight="bold",
-        color="#0f172a",
-        y=0.94,
-    )
-    ax.legend(
-        loc="upper center",
-        bbox_to_anchor=(0.5, 1.22),
-        frameon=True,
-        facecolor="#ffffff",
-        edgecolor="#cbd5e1",
-        ncol=3,
-        fontsize=11,
-    )
-    return _atomic_savefig(fig, staging_dir, out_dir, "monitor_overview_health.png")
+    ax.grid(False)
+    ax.xaxis_date()
+    _time_axis(ax, (x[-1] - x[0]))
+    ax.set_xlim(edges[0], edges[-1])
+    ax.set_title(title)
+    # latest count of each row (newest file that exists) at the right
+    last = (df[df["n_v3"].notna()].sort_values(tcol).groupby(rowcol)["n_v3"].last().reindex(rows))
+    for i, v in enumerate(last):
+        ax.text(1.005, 1 - (i + 0.5) / len(rows), "–" if pd.isna(v) else f"{int(v)}",
+                transform=ax.transAxes, va="center", fontsize=9, color=INK)
+    ax.text(1.005, 1.02, "newest", transform=ax.transAxes, fontsize=8, color=INK2)
+    cb = fig.colorbar(im, ax=ax, pad=0.06, fraction=0.025, extend="max")
+    cb.set_label("stations / 30-day median" + (" (same hour)" if hourly else ""), color=INK2)
+    cb.outline.set_visible(False)
+    ax.text(0, -0.18 if len(rows) > 6 else -0.3, "dark cell = no file", transform=ax.transAxes,
+            fontsize=8, color=INK2)
+    return save(fig, staging, out, name)
 
 
-def plot_provider_hourly(
-    rows: list[dict[str, Any]],
-    provider: str,
-    staging_dir: Path,
-    out_dir: Path,
-) -> Path:
-    _apply_style()
-    sub = [r for r in rows if r["provider"] == provider]
-    active_vars = [
-        v for v in HOUR_VARS
-        if any(r["var"] == v and (r["n_v3"] >= 0 or r["n_v2"] >= 0) for r in sub)
-    ] or HOUR_VARS[:1]
-
-    nrows, ncols = _grid_shape(len(active_vars), ncols=2)
-    fig_h = max(5.8, 3.0 * nrows + 1.7)
-    fig, axes = plt.subplots(nrows, ncols, figsize=(15.5, fig_h), sharex=True, squeeze=False)
-    fig.subplots_adjust(
-        left=0.065,
-        right=0.98,
-        top=1.0 - (1.25 / fig_h),
-        bottom=0.70 / fig_h,
-        hspace=0.34,
-        wspace=0.14,
-    )
-    axes_flat = axes.ravel()
-
-    legend_map: dict[str, Any] = {}
-    all_times: list[dt.datetime] = []
-
-    for ax, var in zip(axes_flat, active_vars):
-        vrows = [r for r in sub if r["var"] == var]
-        times = [dt.datetime.strptime(r["time"], "%Y-%m-%dT%H:%MZ") for r in vrows]
-        if times:
-            all_times = times
-        v3 = np.array([r["n_v3"] if r["n_v3"] >= 0 else np.nan for r in vrows], dtype=float)
-        v2 = np.array([r["n_v2"] if r["n_v2"] >= 0 else np.nan for r in vrows], dtype=float)
-
-        (l3,) = ax.plot(times, v3, color="#0284c7", linewidth=2.2, label="CASE v3")
-        legend_map.setdefault("CASE v3", l3)
-
-        idx3 = np.where(~np.isnan(v3))[0]
-        if idx3.size > 0:
-            ax.plot(times[idx3[-1]], v3[idx3[-1]], marker="o", markersize=5.5, color="#0284c7")
-
-        badge = [f"v3: {int(v3[idx3[-1]])}" if idx3.size > 0 else "v3: -"]
-        if np.any(~np.isnan(v2)):
-            (l2,) = ax.plot(times, v2, color="#64748b", linestyle="--", linewidth=1.6, label="CASE v2")
-            legend_map.setdefault("CASE v2", l2)
-            idx2 = np.where(~np.isnan(v2))[0]
-            if idx2.size > 0:
-                badge.append(f"v2: {int(v2[idx2[-1]])}")
-
-        _style_y_axis(ax, [v3, v2])
-        ax.set_title(var, loc="left", fontsize=13, fontweight="bold", color="#0f172a", pad=7)
-        ax.set_title("  |  ".join(badge), loc="right", fontsize=11, fontweight="bold", color="#0369a1", pad=7)
-        ax.set_ylabel("Sources", fontsize=11, color="#475569")
-
-    if all_times:
-        axes_flat[0].set_xlim(all_times[0], all_times[-1] + dt.timedelta(hours=3))
-    axes_flat[0].xaxis.set_major_locator(mdates.DayLocator(interval=1))
-    axes_flat[0].xaxis.set_minor_locator(mdates.HourLocator(byhour=[6, 12, 18]))
-    axes_flat[0].xaxis.set_major_formatter(mdates.DateFormatter("%d %b"))
-
-    _format_bottom_row(axes_flat, len(active_vars), ncols, "Date (00:00 UTC major ticks, 6 h minor ticks)")
-    for ax in axes_flat[len(active_vars):]:
+# ------------------------------------------------------------------ C v3 vs v2
+def v3_v2_lines(df: pd.DataFrame, series: list[tuple[str, str, str]], tcol: str, title: str,
+                staging: Path, out: Path, name: str, extra: dict | None = None) -> Path:
+    """Small multiples: stations in CASE v3 and CASE v2 per file over time.
+    series: (provider, element, window) triples; window '' for hourly."""
+    style()
+    n = len(series)
+    ncol = 3
+    nrow = int(np.ceil(n / ncol))
+    fig, axes = plt.subplots(nrow, ncol, figsize=(13, 2.6 * nrow), sharex=True, squeeze=False)
+    for ax, (prov, el, w) in zip(axes.flat, series):
+        sel = (df["provider"] == prov) & (df["element"] == el)
+        if "window" in df:
+            sel &= df["window"] == w
+        d = df[sel].sort_values(tcol)
+        label = f"{prov} {el}{' ' + w if w else ''}"
+        if d.empty or d["n_v3"].isna().all() and d["n_v2"].isna().all():
+            ax.set_title(label); _empty(ax); continue
+        ax.plot(d[tcol], d["n_v3"].astype(float), color=V3, label="CASE v3")
+        if d["n_v2"].notna().any():
+            ax.plot(d[tcol], d["n_v2"].astype(float), color=V2, label="CASE v2")
+        ax.set_title(label)
+        ax.set_ylim(bottom=0)
+    for ax in list(axes.flat)[n:]:
         ax.set_visible(False)
-
-    title_name = PROVIDER_TITLES.get(provider, provider)
-    fig.suptitle(
-        f"{title_name}  —  Hourly Source Counts (hour01)",
-        fontsize=16,
-        fontweight="bold",
-        color="#0f172a",
-        y=1.0 - (0.28 / fig_h),
-    )
-    if legend_map:
-        fig.legend(
-            list(legend_map.values()),
-            list(legend_map.keys()),
-            loc="upper center",
-            bbox_to_anchor=(0.5, 1.0 - (0.68 / fig_h)),
-            ncol=len(legend_map),
-            frameon=True,
-            facecolor="#ffffff",
-            edgecolor="#cbd5e1",
-            fontsize=11.5,
-        )
-    return _atomic_savefig(fig, staging_dir, out_dir, f"monitor_{provider}_hour01.png")
+    for ax in axes[-1]:
+        _time_axis(ax, 30)
+        for lab in ax.get_xticklabels():
+            lab.set_rotation(0)
+    h, lab = axes.flat[0].get_legend_handles_labels()
+    fig.legend(h, lab, loc="upper right", ncol=2)
+    fig.suptitle(title, x=0.01, ha="left", fontweight="bold")
+    fig.supylabel("stations per file", color=INK2)
+    fig.tight_layout(rect=(0, 0, 1, 0.96))
+    return save(fig, staging, out, name)
 
 
-def plot_provider_daily(
-    rows: list[dict[str, Any]],
-    provider: str,
-    staging_dir: Path,
-    out_dir: Path,
-) -> Path:
-    _apply_style()
-    sub = [r for r in rows if r["provider"] == provider]
-    active_vars = [
-        v for v in DAY_VARS
-        if any(r["var"] == v and (r["n_v3"] >= 0 or r["n_v2"] >= 0) for r in sub)
-    ] or DAY_VARS[:1]
+def compare_history(cmp: pd.DataFrame, series: list[tuple[str, str, str]], staging: Path,
+                    out: Path, name: str) -> Path:
+    """Nightly CASE v2 comparison: unknown missing, val_diff and only_v3 per day."""
+    style()
+    metrics = [("unknown", "missing in CASE v3, reason unknown"),
+               ("val_diff", "value differences"), ("only_v3", "stations only in CASE v3")]
+    fig, axes = plt.subplots(1, 3, figsize=(13, 3.6), sharex=True)
+    if cmp.empty:
+        for ax in axes:
+            _empty(ax)
+        return save(fig, staging, out, name)
+    for ax, (col, ttl) in zip(axes, metrics):
+        for i, (prov, kind, el) in enumerate(series):
+            d = cmp[(cmp["prov"] == prov) & (cmp["kind"] == kind) & (cmp["el"] == el)].sort_values("date")
+            if not d.empty:
+                ax.plot(d["date"], d[col], marker="o", ms=4, color=SERIES[i % len(SERIES)],
+                        label=f"{prov} {kind} {el}")
+        ax.set_title(ttl)
+        ax.set_ylim(bottom=0)
+        _time_axis(ax, 60)
+    h, lab = axes[0].get_legend_handles_labels()
+    fig.legend(h, lab, loc="lower center", ncol=min(len(lab), 7), bbox_to_anchor=(0.5, -0.08))
+    fig.suptitle("Nightly CASE v2 comparison (per compared day)", x=0.01, ha="left", fontweight="bold")
+    fig.tight_layout(rect=(0, 0.03, 1, 0.95))
+    return save(fig, staging, out, name)
 
-    nrows, ncols = _grid_shape(len(active_vars), ncols=2)
-    fig_h = max(5.8, 3.05 * nrows + 1.7)
-    fig, axes = plt.subplots(nrows, ncols, figsize=(15.5, fig_h), sharex=True, squeeze=False)
-    fig.subplots_adjust(
-        left=0.065,
-        right=0.98,
-        top=1.0 - (1.25 / fig_h),
-        bottom=0.70 / fig_h,
-        hspace=0.34,
-        wspace=0.14,
-    )
-    axes_flat = axes.ravel()
 
-    agg_styles = {
-        "official": ("#0284c7", "v3 official"),
-        "00to00": ("#16a34a", "v3 00to00"),
-        "06to06": ("#ea580c", "v3 06to06"),
-        "18to18": ("#7c3aed", "v3 18to18"),
-    }
+# ------------------------------------------------------------------ D jobs
+def jobs_figure(jobs: pd.DataFrame, expected: int, staging: Path, out: Path, name: str) -> Path:
+    style()
+    fig, axes = plt.subplots(3, 1, figsize=(13, 9), sharex=True,
+                             gridspec_kw={"height_ratios": [2, 1, 1]})
+    if jobs.empty:
+        for ax in axes:
+            _empty(ax)
+        return save(fig, staging, out, name)
+    per_job = jobs.drop_duplicates(["start", "cycle"])
+    ax = axes[0]
+    cycles = ["hourly", "catchup", "daily", "dailylate", "monthly"]
+    for i, c in enumerate(cycles):
+        d = per_job[per_job["cycle"] == c]
+        if d.empty:
+            continue
+        okd = d[d["rc"] == 0]
+        ax.scatter(okd["start"], okd["secs"] / 60, s=10, color=SERIES[i], label=c, zorder=2)
+    bad = per_job[per_job["rc"] != 0]
+    if not bad.empty:
+        ax.scatter(bad["start"], bad["secs"] / 60, s=40, marker="x", color=CRIT, lw=2,
+                   label="rc ≠ 0", zorder=3)
+    ax.set_yscale("log")
+    ax.set_ylabel("minutes")
+    ax.set_title("Job duration per cycle")
+    ax.legend(loc="upper left", ncol=6)
 
-    legend_map: dict[str, Any] = {}
-    all_dates: list[dt.datetime] = []
+    ax = axes[1]
+    day = per_job["start"].dt.floor("D")
+    cnt = per_job.groupby(day).size()
+    ax.bar(cnt.index, cnt.values, width=0.7, color=SERIES[0])
+    ax.axhline(expected, color=INK2, lw=1, ls="--")
+    ax.text(cnt.index[0], expected, f" expected {expected}", va="bottom", color=INK2, fontsize=8)
+    ax.set_title("Jobs per day (summary lines)")
 
-    for ax, var in zip(axes_flat, active_vars):
-        series_list: list[np.ndarray] = []
-        badge: list[str] = []
+    ax = axes[2]
+    jd = jobs[jobs["provider"] != ""].copy()
+    jd["day"] = jd["start"].dt.floor("D")
+    provs = list(dict.fromkeys(jd["provider"]))
+    width = 0.8 / max(len(provs), 1)
+    for i, p in enumerate(provs):
+        g = jd[jd["provider"] == p].groupby("day").agg(retry=("retry", "sum"),
+                                                     fail=("ok", lambda s: int((~s).sum())))
+        x = mdates.date2num(g.index) - 0.4 + width * (i + 0.5)
+        ax.bar(x, g["retry"], width=width, color=PROVIDER_COLOR.get(p, SERIES[i]), label=f"{p} retries")
+        f = g[g["fail"] > 0]
+        if not f.empty:
+            ax.scatter(mdates.date2num(f.index) - 0.4 + width * (i + 0.5), f["fail"], marker="x",
+                       color=CRIT, s=40, lw=2, zorder=3)
+    ax.set_title("Retries per provider and day (× = failed steps)")
+    ax.legend(loc="upper left", ncol=len(provs))
+    _time_axis(ax, 14)
+    fig.tight_layout()
+    return save(fig, staging, out, name)
 
-        for agg, (color, label) in agg_styles.items():
-            arows = [r for r in sub if r["var"] == var and r["agg"] == agg]
-            if not arows:
-                continue
-            dates = [dt.datetime.strptime(r["date"], "%Y-%m-%d") for r in arows]
-            if dates:
-                all_dates = dates
-            v3 = np.array([r["n_v3"] if r["n_v3"] >= 0 else np.nan for r in arows], dtype=float)
-            if np.any(~np.isnan(v3)):
-                (line,) = ax.plot(
-                    dates, v3, color=color, linewidth=2.0,
-                    marker="o", markersize=3.8, label=label,
-                )
-                legend_map.setdefault(label, line)
-                series_list.append(v3)
-                if agg == "official":
-                    idx3 = np.where(~np.isnan(v3))[0]
-                    if idx3.size > 0:
-                        badge.append(f"v3: {int(v3[idx3[-1]])}")
 
-            if agg == "official":
-                v2 = np.array([r["n_v2"] if r["n_v2"] >= 0 else np.nan for r in arows], dtype=float)
-                if np.any(~np.isnan(v2)):
-                    (line2,) = ax.plot(
-                        dates, v2, color="#64748b", linestyle="--", linewidth=1.6, label="v2 official"
-                    )
-                    legend_map.setdefault("v2 official", line2)
-                    series_list.append(v2)
-                    idx2 = np.where(~np.isnan(v2))[0]
-                    if idx2.size > 0:
-                        badge.append(f"v2: {int(v2[idx2[-1]])}")
+# ------------------------------------------------------------------ E freshness
+def freshness_figure(fresh: pd.DataFrame, element: str, staging: Path, out: Path, name: str) -> Path:
+    style()
+    fig, ax = plt.subplots(figsize=(13, 3.4))
+    d = fresh[fresh["element"] == element]
+    if d.empty:
+        _empty(ax)
+        return save(fig, staging, out, name)
+    for p, g in d.groupby("provider"):
+        g = g.sort_values("run")
+        ax.plot(g["run"], g["lag_h"], marker="o", ms=3, color=PROVIDER_COLOR.get(p, INK2), label=p)
+    ax.set_ylim(bottom=0)
+    ax.set_ylabel("hours")
+    ax.set_title(f"Age of the newest {element} hourly file at each monitor run (observation hour)")
+    ax.legend(loc="upper left", ncol=4)
+    _time_axis(ax, 14)
+    return save(fig, staging, out, name)
 
-        _style_y_axis(ax, series_list)
-        ax.set_title(var, loc="left", fontsize=13, fontweight="bold", color="#0f172a", pad=7)
-        if badge:
-            ax.set_title("  |  ".join(badge), loc="right", fontsize=11, fontweight="bold", color="#0369a1", pad=7)
-        ax.set_ylabel("Sources", fontsize=11, color="#475569")
 
-    if all_dates:
-        axes_flat[0].set_xlim(all_dates[0] - dt.timedelta(hours=12), all_dates[-1] + dt.timedelta(hours=18))
-    axes_flat[0].xaxis.set_major_locator(mdates.DayLocator(interval=5))
-    axes_flat[0].xaxis.set_minor_locator(mdates.DayLocator(interval=1))
-    axes_flat[0].xaxis.set_major_formatter(mdates.DateFormatter("%d %b"))
+# ------------------------------------------------------------------ F maps
+def _map_axes(ax, lon, lat) -> None:
+    lon, lat = np.asarray(lon, float), np.asarray(lat, float)
+    if lat.size:
+        ax.set_aspect(1 / np.cos(np.deg2rad(np.nanmean(lat))))
+    ax.set_xlim(3, 33); ax.set_ylim(54, 72)
+    ax.set_xlabel("lon"); ax.set_ylabel("lat")
 
-    _format_bottom_row(axes_flat, len(active_vars), ncols, "Date (UTC)")
-    for ax in axes_flat[len(active_vars):]:
-        ax.set_visible(False)
 
-    title_name = PROVIDER_TITLES.get(provider, provider)
-    fig.suptitle(
-        f"{title_name}  —  Daily Source Counts (day)",
-        fontsize=16,
-        fontweight="bold",
-        color="#0f172a",
-        y=1.0 - (0.28 / fig_h),
-    )
-    if legend_map:
-        fig.legend(
-            list(legend_map.values()),
-            list(legend_map.keys()),
-            loc="upper center",
-            bbox_to_anchor=(0.5, 1.0 - (0.68 / fig_h)),
-            ncol=min(5, len(legend_map)),
-            frameon=True,
-            facecolor="#ffffff",
-            edgecolor="#cbd5e1",
-            fontsize=11.5,
-        )
-    return _atomic_savefig(fig, staging_dir, out_dir, f"monitor_{provider}_day.png")
+def map_coverage(v3: pd.DataFrame, v2: pd.DataFrame | None, title: str, staging: Path,
+                 out: Path, name: str) -> Path:
+    """Stations in both systems, only CASE v3, only CASE v2 (one file / time)."""
+    style()
+    fig, ax = plt.subplots(figsize=(7.5, 8.5))
+    ids3 = set(v3["sourceId"])
+    ids2 = set(v2["sourceId"]) if v2 is not None else set()
+    allst = pd.concat([v3, v2] if v2 is not None else [v3]).drop_duplicates("sourceId")
+    cats = [("in both", ids3 & ids2, SERIES[0]), ("only CASE v3", ids3 - ids2, SERIES[1]),
+            ("only CASE v2", ids2 - ids3, CRIT)]
+    for lab, ids, col in cats:
+        d = allst[allst["sourceId"].isin(ids)]
+        if len(d):
+            ax.scatter(d["lon"], d["lat"], s=12 if lab != "only CASE v2" else 22, color=col,
+                       edgecolor="white", linewidth=0.4, label=f"{lab} ({len(d)})",
+                       marker="o" if lab != "only CASE v2" else "X", zorder=3 if "v2" in lab else 2)
+    _map_axes(ax, allst["lon"], allst["lat"])
+    ax.set_title(title)
+    ax.legend(loc="lower right")
+    return save(fig, staging, out, name)
+
+
+def map_values(df: pd.DataFrame, title: str, unit: str, staging: Path, out: Path, name: str,
+               cmap="RdBu_r", vmin=None, vmax=None, center=None) -> Path:
+    style()
+    fig, ax = plt.subplots(figsize=(7.5, 8.5))
+    d = df[df["value"].notna()]
+    na = df[df["value"].isna()]
+    if d.empty:
+        _empty(ax)
+        return save(fig, staging, out, name)
+    v = d["value"].astype(float)
+    if center is not None:
+        r = max(abs(v.quantile(0.02) - center), abs(v.quantile(0.98) - center), 1)
+        vmin, vmax = center - r, center + r
+    sc = ax.scatter(d["lon"], d["lat"], c=v, s=16, cmap=cmap, vmin=vmin, vmax=vmax,
+                    edgecolor=INK2, linewidth=0.2)
+    if len(na):
+        ax.scatter(na["lon"], na["lat"], s=10, facecolor="none", edgecolor=INK2, linewidth=0.6,
+                   label=f"NA ({len(na)})")
+        ax.legend(loc="lower right")
+    cb = fig.colorbar(sc, ax=ax, shrink=0.6, pad=0.02)
+    cb.set_label(unit, color=INK2); cb.outline.set_visible(False)
+    _map_axes(ax, d["lon"], d["lat"])
+    ax.set_title(title)
+    return save(fig, staging, out, name)
+
+
+def map_availability(av: pd.DataFrame, title: str, staging: Path, out: Path, name: str) -> Path:
+    style()
+    fig, ax = plt.subplots(figsize=(7.5, 8.5))
+    if av.empty:
+        _empty(ax)
+        return save(fig, staging, out, name)
+    av = av.sort_values("frac", ascending=False)  # low availability drawn on top
+    low = av[av["frac"] < 0.5]
+    sc = ax.scatter(av["lon"], av["lat"], c=av["frac"] * 100, s=14, cmap=FRAC_CMAP, vmin=0,
+                    vmax=100, edgecolor="white", linewidth=0.3)
+    if len(low):
+        ax.scatter(low["lon"], low["lat"], s=30, facecolor="none", edgecolor=CRIT, linewidth=1.0,
+                   label=f"< 50 % ({len(low)})")
+        ax.legend(loc="lower right")
+    cb = fig.colorbar(sc, ax=ax, shrink=0.6, pad=0.02)
+    cb.set_label("% of hours with a value", color=INK2); cb.outline.set_visible(False)
+    _map_axes(ax, av["lon"], av["lat"])
+    ax.set_title(title)
+    return save(fig, staging, out, name)
+
+
+# ------------------------------------------------------------------ A status tiles
+def status_figure(status: list[dict], staging: Path, out: Path, name: str) -> Path:
+    style()
+    n = max(len(status), 1)
+    fig, axes = plt.subplots(1, n, figsize=(3.2 * n, 2.2), squeeze=False)
+    colors = {"ok": GOOD, "warning": WARN, "critical": CRIT}
+    icons = {"ok": "✓", "warning": "!", "critical": "✗"}
+    for ax, s in zip(axes.flat, status):
+        ax.axis("off")
+        ax.add_patch(plt.Rectangle((0, 0), 1, 1, transform=ax.transAxes, color=colors[s["level"]],
+                                   alpha=0.18, lw=0))
+        ax.add_patch(plt.Rectangle((0, 0), 0.03, 1, transform=ax.transAxes, color=colors[s["level"]], lw=0))
+        ax.text(0.08, 0.82, f"{icons[s['level']]} {s['provider']}", fontsize=13, fontweight="bold",
+                transform=ax.transAxes)
+        ax.text(0.08, 0.62, s["level"], fontsize=10, color=INK2, transform=ax.transAxes)
+        ax.text(0.08, 0.1, "\n".join((s["reasons"][:2] + s["lines"])[:5]), fontsize=8.5, transform=ax.transAxes,
+                va="bottom")
+    return save(fig, staging, out, name)

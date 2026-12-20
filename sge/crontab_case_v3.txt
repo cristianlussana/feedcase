@@ -5,6 +5,7 @@
 v3store=storeB
 v3sge=/lustre/storeB/project/metkl/senorge2/case/case_real_v3/log/sge
 v3job=/home/klimatop/projects/r8/feedcase/sge/feedcase_cycle.sh
+v3mon=/home/klimatop/projects/r8/feedcase/sge/feedcase_monitor.sh
 v3cfg=/home/klimatop/projects/r8/feedcase/config/case_v3_storeB.toml
 # hourly: hours H-2..H (Frost v1, FMI), SMHI latest-hour, aggregation
 4,19,34,49 * * * * /bin/rcron $qsub -o $v3sge -j y $v3job hourly $v3cfg
@@ -16,5 +17,7 @@ v3cfg=/home/klimatop/projects/r8/feedcase/config/case_v3_storeB.toml
 25 0 * * * /bin/rcron $qsub -o $v3sge -j y $v3job dailylate $v3cfg
 # monthly files of the previous and the current month (local, no downloads)
 30 1 * * * /bin/rcron $qsub -o $v3sge -j y $v3job monthly $v3cfg
+# monitoring plots -> /lustre/storeB/project/metkl/senorge2/lab/case3_monitor
+12 */2 * * * /bin/rcron $qsub -o $v3sge -j y $v3mon $v3cfg
 # CASE v3 (feedcase) - end
 #+----------------------------------------------------------------------------

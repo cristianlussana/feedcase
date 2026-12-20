@@ -26,7 +26,13 @@ run, older ones only once. Delete the folder to rebuild everything (first run ta
   val_diff, only_v3) for 60 days.
 - **Jobs and freshness**: job durations (× = rc ≠ 0), jobs per day vs 112, retries and failed steps per
   provider; age of the newest TA / RR_1 file.
-- **Maps** (lon/lat, no coastline): TA stations v3 vs v2 (hour now−3), daily RR v3 vs v2 (yesterday),
+- **Elevation and fylker**: stations per elevation band (0–100, 100–300, 300–500, 500–800, 800–1200,
+  >1200 m; `elevation_bands`) for TA, RR_1 (hour now−3) and daily RR (yesterday), CASE v3 vs CASE v2,
+  and the share per band next to the share of land area from the DEM (`[dem] file`; cached in
+  `hypsometry.csv`, delete it to recompute); Norway (stations inside a fylke) and all providers.
+  Stations per fylke (2024 fylker, `fylker_shp`) and a fylke map of TA stations per 1000 km².
+- **Maps** (cartopy, Lambert; coastlines/borders/lakes from the local Natural Earth copy
+  `naturalearth_dir`, never downloaded by the monitor; without it the maps have no background): TA stations v3 vs v2 (hour now−3), daily RR v3 vs v2 (yesterday),
   TA values, daily RR values (DMI: 06to06), share of hours with a value in 7 days for TA and RR_1.
 
 Settings: `[monitor]` in the config (windows, baseline days, expected jobs, providers).

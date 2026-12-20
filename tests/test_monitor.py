@@ -30,7 +30,24 @@ def cfg(tmp_path):
              cache_dir="{root}/monitor", hourly_window_days=2, daily_window_days=5,
              baseline_days=3, jobs_days=3, compare_days=3)
     c.sections["compare"]["v2_root"] = str(v2)
+    m["naturalearth_dir"] = str(tmp_path / "no_naturalearth")
+    m["fylker_shp"] = str(make_fylker(tmp_path))
+    c.sections["dem"]["file"] = str(tmp_path / "no_dem.nc")
     return c
+
+
+def make_fylker(tmp_path):
+    """Two square 'fylker' in lon/lat, as the 2024 file (fields used by the monitor)."""
+    import shapefile
+    p = tmp_path / "geo" / "fylker2024"
+    p.parent.mkdir(parents=True)
+    with shapefile.Writer(str(p), shapeType=shapefile.POLYGON) as w:
+        w.field("fylkesnumm", "C"); w.field("fylkesnavn", "C"); w.field("SHAPE_Area", "N", decimal=1)
+        w.poly([[[4.5, 59.5], [4.5, 60.5], [6.0, 60.5], [6.0, 59.5], [4.5, 59.5]]])
+        w.record("46", "Vestland", 1.0e10)
+        w.poly([[[6.0, 60.5], [6.0, 62.0], [8.0, 62.0], [8.0, 60.5], [6.0, 60.5]]])
+        w.record("34", "Innlandet - Test", 2.0e10)
+    return p.with_suffix(".shp")
 
 
 def rows(n, value=1.0):
@@ -88,6 +105,18 @@ def test_hourly_store_incremental(cfg):
     assert int(o["n_v3"].iloc[0]) == 2
 
 
+def test_bands_and_fylker(cfg):
+    from feedcase.monitor.geo import band_labels, load_geo, to_band
+    b = [0, 100, 300]
+    assert band_labels(b) == ["0–100", "100–300", ">300"]
+    got = list(to_band([-5, 50, 100, 299, 1500, None], b))
+    assert got[:5] == ["0–100", "0–100", "100–300", "100–300", ">300"] and pd.isna(got[5])
+    geo = load_geo(None, cfg.sections["monitor"]["fylker_shp"])
+    assert [f.name for f in geo.fylker] == ["Innlandet", "Vestland"]
+    assert geo.fylke_of([5.0, 7.0, 6.02, 20.0], [60.0, 61.0, 60.0, 60.0]) == \
+        ["Vestland", "Innlandet", "Vestland", None]
+
+
 def test_status_levels():
     now = NOW
     t = pd.Timestamp(now - dt.timedelta(hours=3)).floor("h")
@@ -136,7 +165,8 @@ def test_full_run_draws_everything(cfg, tmp_path):
     names = {p.name for p in written}
     for n in ("index.html", "status.png", "heat_hourly_frost.png", "heat_daily_dmi.png",
               "v2v3_hourly.png", "compare_history.png", "jobs.png", "freshness_TA.png",
-              "map_coverage_TA.png", "map_values_RR.png", "map_avail_RR_1.png"):
+              "map_coverage_TA.png", "map_values_RR.png", "map_avail_RR_1.png",
+              "elevation_norway.png", "elevation_all.png", "fylker.png", "map_fylke_TA.png"):
         assert n in names and (out / n).stat().st_size > 0
     page = (out / "index.html").read_text()
     assert "heat_hourly_smhi.png" in page and "CASE v3 monitor" in page

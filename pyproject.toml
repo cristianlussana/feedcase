@@ -10,6 +10,7 @@ dependencies = [
     "netCDF4>=1.7",
     "matplotlib>=3.11.2",
     "pandas>=2.2",
+    "cartopy>=0.24",
 ]
 
 [project.scripts]

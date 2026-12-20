@@ -16,6 +16,7 @@ import pandas as pd
 
 from ..config import Config, load_config
 from . import plots
+from .geo import BANDS, band_labels, hypsometry, load_geo, to_band
 from .store import (MonitorSettings, add_ratio, availability, read_alerts, read_compare,
                     read_jobs, read_stations, update_daily_counts, update_freshness,
                     update_hourly_counts)
@@ -88,8 +89,9 @@ def write_index(out: Path, staging: Path, now: dt.datetime, status: list[dict],
         f"<td>{'<br>'.join(html.escape(x) for x in s['lines'])}</td></tr>" for s in status)
     nav = " · ".join(f"<a href='#{t.split()[0].lower()}'>{html.escape(t)}</a>" for t, _ in sections)
     body = "".join(
-        f"<h2 id='{t.split()[0].lower()}'>{html.escape(t)}</h2>"
+        f"<h2 id='{t.split()[0].lower()}'>{html.escape(t)}</h2><div class='{'maps' if t == 'Maps' else ''}'>"
         + "".join(f"<a href='{n}'><img src='{n}' alt='{html.escape(n)}' loading='lazy'></a>" for n in imgs)
+        + "</div>"
         for t, imgs in sections)
     al = ("<h2>ALERT</h2><pre>" + html.escape("\n".join(alerts)) + "</pre>") if alerts else ""
     page = f"""<!DOCTYPE html>
@@ -102,7 +104,7 @@ h1{{margin:0 0 4px}} h2{{margin-top:32px;border-bottom:1px solid #ddd;padding-bo
 td,th{{padding:6px 12px;border-bottom:1px solid #eee;text-align:left;vertical-align:top;font-size:14px}}
 .dot{{display:inline-block;width:20px;height:20px;border-radius:50%;color:#fff;text-align:center;
 font-weight:bold;line-height:20px}} img{{max-width:100%;display:block;margin:12px 0;background:#fff}}
-.maps img{{display:inline-block;max-width:49%}} pre{{background:#fff;padding:8px}}
+.maps a{{display:inline-block;width:49%;vertical-align:top}} .maps img{{width:100%}} pre{{background:#fff;padding:8px}}
 </style></head><body>
 <h1>CASE v3 monitor</h1>
 <div class="sub">feedcase · updated {now:%Y-%m-%d %H:%M} UTC · page reloads every 15 min · {nav}</div>
@@ -171,8 +173,11 @@ def run_monitor(cfg: Config, now: dt.datetime | None = None) -> list[Path]:
            plots.freshness_figure(fresh, "RR_1", st, out, "freshness_RR_1.png")]
     written += ops
 
-    # F maps
-    maps = []
+    # F maps, G elevation and fylker
+    geo = load_geo(cfg.get("monitor", "naturalearth_dir"), cfg.get("monitor", "fylker_shp"))
+    bands = [float(x) for x in cfg.get("monitor", "elevation_bands", BANDS)]
+    labels = band_labels(bands)
+    maps, extra = [], []
     T = (now - dt.timedelta(hours=3)).replace(minute=0, second=0, microsecond=0)
     D = now.date() - dt.timedelta(days=1)
 
@@ -189,30 +194,70 @@ def run_monitor(cfg: Config, now: dt.datetime | None = None) -> list[Path]:
             df = read_stations(folder / name)
             if df is not None:
                 frames.append(df.assign(provider=p))
-        return pd.concat(frames, ignore_index=True) if frames else pd.DataFrame(
-            columns=["sourceId", "lon", "lat", "value", "provider"])
+        out = pd.concat(frames, ignore_index=True) if frames else pd.DataFrame(
+            columns=["sourceId", "lon", "lat", "z", "value", "provider"])
+        out["band"] = to_band(out["z"], bands)
+        out["fylke"] = geo.fylke_of(out["lon"].to_numpy(float), out["lat"].to_numpy(float))
+        return out
 
-    ta3 = stations("hour01", "TA", T)
-    ta2 = stations("hour01", "TA", T, v2root=True) if s.v2_raw else None
-    maps.append(plots.map_coverage(ta3, ta2, f"TA {T:%Y-%m-%d %H} UTC: CASE v3 vs CASE v2",
+    rrwin = lambda p: "06to06" if p == "dmi" else ""  # noqa: E731
+    sets = {
+        f"TA {T:%d %b %H} UTC": (stations("hour01", "TA", T),
+                                 stations("hour01", "TA", T, v2root=True) if s.v2_raw else None),
+        f"RR_1 {T:%d %b %H} UTC": (stations("hour01", "RR_1", T),
+                                   stations("hour01", "RR_1", T, v2root=True) if s.v2_raw else None),
+        f"daily RR {D:%d %b}": (stations("day", "RR", D, window=rrwin),
+                                stations("day", "RR", D, v2root=True, window=rrwin) if s.v2_raw else None),
+    }
+    (ta3, ta2), (_, _), (rr3, rr2) = sets.values()
+    maps.append(plots.map_coverage(ta3, ta2, f"TA {T:%Y-%m-%d %H} UTC: CASE v3 vs CASE v2", geo,
                                    st, out, "map_coverage_TA.png"))
-    rr3 = stations("day", "RR", D)
-    rr2 = stations("day", "RR", D, v2root=True) if s.v2_raw else None
-    maps.append(plots.map_coverage(rr3, rr2, f"Daily RR {D}: CASE v3 vs CASE v2",
+    maps.append(plots.map_coverage(rr3, rr2, f"Daily RR {D}: CASE v3 vs CASE v2 (DMI: 06to06)", geo,
                                    st, out, "map_coverage_RR.png"))
-    maps.append(plots.map_values(ta3, f"TA {T:%Y-%m-%d %H} UTC (CASE v3)", "°C", st, out,
+    maps.append(plots.map_values(ta3, f"TA {T:%Y-%m-%d %H} UTC (CASE v3)", "°C", geo, st, out,
                                  "map_values_TA.png", cmap="RdBu_r", center=0.0))
-    rrd = stations("day", "RR", D, window=lambda p: "06to06" if p == "dmi" else "")
-    maps.append(plots.map_values(rrd, f"Daily RR {D} (CASE v3; DMI: 06to06)", "mm", st, out,
+    maps.append(plots.map_values(rr3, f"Daily RR {D} (CASE v3; DMI: 06to06)", "mm", geo, st, out,
                                  "map_values_RR.png", cmap="Blues", vmin=0,
-                                 vmax=max(5.0, float(rrd["value"].quantile(0.98)) if len(rrd) else 5.0)))
+                                 vmax=max(5.0, float(rr3["value"].quantile(0.98)) if rr3["value"].notna().any() else 5.0)))
     hours = 24 * s.hourly_window_days
     for el in ("TA", "RR_1"):
         av = availability(cfg, s, el, T, hours)
         maps.append(plots.map_availability(
             av, f"{el}: share of the last {s.hourly_window_days} days with a value (to {T:%d %b %H} UTC)",
-            st, out, f"map_avail_{el}.png"))
-    written += maps
+            geo, st, out, f"map_avail_{el}.png"))
+
+    # elevation bands (Norway = stations inside a fylke; Nordic = every provider)
+    regions = {}
+    nor = geo.norway()
+    if nor is not None:
+        regions["Norway"] = nor
+    ctry = geo.countries()
+    if ctry:
+        import shapely
+        regions["Nordic"] = shapely.union_all(list(ctry.values()))
+    hyps = hypsometry(cfg.get("dem", "file"), regions, bands, s.cache_dir / "hypsometry.csv")
+
+    def land(region):
+        h = hyps[hyps["region"] == region]
+        return h.set_index("band")["share"] if len(h) else None
+
+    def only_no(d):
+        return None if d is None else d[d["fylke"].notna()]
+    no_panels = [(k, only_no(a), only_no(b)) for k, (a, b) in sets.items()]
+    extra.append(plots.elevation_figure(no_panels, land("Norway"), labels,
+                                        "Norway: stations per elevation band (stations inside a fylke)",
+                                        st, out, "elevation_norway.png"))
+    extra.append(plots.elevation_figure([(k, a, b) for k, (a, b) in sets.items()], land("Nordic"),
+                                        labels, "All providers: stations per elevation band",
+                                        st, out, "elevation_all.png"))
+    if geo.fylker:
+        fnames = [f.name for f in geo.fylker]
+        extra.append(plots.fylke_figure(no_panels, fnames, "Norway: stations per fylke",
+                                        st, out, "fylker.png"))
+        extra.append(plots.map_fylke_density(
+            no_panels[0][1].groupby("fylke").size().rename("n").reset_index(), geo,
+            f"TA stations per 1000 km² ({T:%d %b %H} UTC, CASE v3)", st, out, "map_fylke_TA.png"))
+    written += maps + extra
 
     def names(ps):
         return [p.name for p in ps]
@@ -220,6 +265,7 @@ def run_monitor(cfg: Config, now: dt.datetime | None = None) -> list[Path]:
                 ("Completeness (heatmaps)", names(heat)),
                 ("CASE v2 comparison", names(v2)),
                 ("Jobs and freshness", names(ops)),
+                ("Elevation and fylker", names(extra)),
                 ("Maps", names(maps))]
     written.append(write_index(out, st, now, status, sections, alerts))
     return written

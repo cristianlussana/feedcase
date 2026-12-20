@@ -244,40 +244,42 @@ def freshness_figure(fresh: pd.DataFrame, element: str, staging: Path, out: Path
 
 
 # ------------------------------------------------------------------ F maps
-def _map_axes(ax, lon, lat) -> None:
-    lon, lat = np.asarray(lon, float), np.asarray(lat, float)
-    if lat.size:
-        ax.set_aspect(1 / np.cos(np.deg2rad(np.nanmean(lat))))
-    ax.set_xlim(3, 33); ax.set_ylim(54, 72)
-    ax.set_xlabel("lon"); ax.set_ylabel("lat")
+def _pc():
+    import cartopy.crs as ccrs
+    return ccrs.PlateCarree()
 
 
-def map_coverage(v3: pd.DataFrame, v2: pd.DataFrame | None, title: str, staging: Path,
+def _map_fig(geo, title):
+    fig = plt.figure(figsize=(8, 9.2))
+    ax = geo.map_axes(fig, 1, 1, 1)
+    ax.set_title(title)
+    return fig, ax
+
+
+def map_coverage(v3: pd.DataFrame, v2: pd.DataFrame | None, title: str, geo, staging: Path,
                  out: Path, name: str) -> Path:
     """Stations in both systems, only CASE v3, only CASE v2 (one file / time)."""
     style()
-    fig, ax = plt.subplots(figsize=(7.5, 8.5))
+    fig, ax = _map_fig(geo, title)
     ids3 = set(v3["sourceId"])
     ids2 = set(v2["sourceId"]) if v2 is not None else set()
     allst = pd.concat([v3, v2] if v2 is not None else [v3]).drop_duplicates("sourceId")
-    cats = [("in both", ids3 & ids2, SERIES[0]), ("only CASE v3", ids3 - ids2, SERIES[1]),
-            ("only CASE v2", ids2 - ids3, CRIT)]
-    for lab, ids, col in cats:
+    cats = [("in both", ids3 & ids2, SERIES[0], "o", 14, 2),
+            ("only CASE v3", ids3 - ids2, SERIES[1], "o", 14, 3),
+            ("only CASE v2", ids2 - ids3, CRIT, "X", 34, 4)]
+    for lab, ids, col, mk, size, z in cats:
         d = allst[allst["sourceId"].isin(ids)]
         if len(d):
-            ax.scatter(d["lon"], d["lat"], s=12 if lab != "only CASE v2" else 22, color=col,
-                       edgecolor="white", linewidth=0.4, label=f"{lab} ({len(d)})",
-                       marker="o" if lab != "only CASE v2" else "X", zorder=3 if "v2" in lab else 2)
-    _map_axes(ax, allst["lon"], allst["lat"])
-    ax.set_title(title)
-    ax.legend(loc="lower right")
+            ax.scatter(d["lon"], d["lat"], s=size, color=col, marker=mk, edgecolor="white",
+                       linewidth=0.4, label=f"{lab} ({len(d)})", zorder=z, transform=_pc())
+    ax.legend(loc="lower right", frameon=True, framealpha=0.9)
     return save(fig, staging, out, name)
 
 
-def map_values(df: pd.DataFrame, title: str, unit: str, staging: Path, out: Path, name: str,
+def map_values(df: pd.DataFrame, title: str, unit: str, geo, staging: Path, out: Path, name: str,
                cmap="RdBu_r", vmin=None, vmax=None, center=None) -> Path:
     style()
-    fig, ax = plt.subplots(figsize=(7.5, 8.5))
+    fig, ax = _map_fig(geo, title)
     d = df[df["value"].notna()]
     na = df[df["value"].isna()]
     if d.empty:
@@ -287,37 +289,135 @@ def map_values(df: pd.DataFrame, title: str, unit: str, staging: Path, out: Path
     if center is not None:
         r = max(abs(v.quantile(0.02) - center), abs(v.quantile(0.98) - center), 1)
         vmin, vmax = center - r, center + r
-    sc = ax.scatter(d["lon"], d["lat"], c=v, s=16, cmap=cmap, vmin=vmin, vmax=vmax,
-                    edgecolor=INK2, linewidth=0.2)
+    order = np.argsort(v.to_numpy())
+    sc = ax.scatter(d["lon"].to_numpy()[order], d["lat"].to_numpy()[order], c=v.to_numpy()[order],
+                    s=18, cmap=cmap, vmin=vmin, vmax=vmax, edgecolor="#555555", linewidth=0.25,
+                    zorder=3, transform=_pc())
     if len(na):
-        ax.scatter(na["lon"], na["lat"], s=10, facecolor="none", edgecolor=INK2, linewidth=0.6,
-                   label=f"NA ({len(na)})")
-        ax.legend(loc="lower right")
-    cb = fig.colorbar(sc, ax=ax, shrink=0.6, pad=0.02)
+        ax.scatter(na["lon"], na["lat"], s=12, facecolor="none", edgecolor=INK2, linewidth=0.7,
+                   label=f"NA ({len(na)})", zorder=3, transform=_pc())
+        ax.legend(loc="lower right", frameon=True, framealpha=0.9)
+    cb = fig.colorbar(sc, ax=ax, shrink=0.55, pad=0.03)
     cb.set_label(unit, color=INK2); cb.outline.set_visible(False)
-    _map_axes(ax, d["lon"], d["lat"])
-    ax.set_title(title)
     return save(fig, staging, out, name)
 
 
-def map_availability(av: pd.DataFrame, title: str, staging: Path, out: Path, name: str) -> Path:
+def map_availability(av: pd.DataFrame, title: str, geo, staging: Path, out: Path, name: str) -> Path:
     style()
-    fig, ax = plt.subplots(figsize=(7.5, 8.5))
+    fig, ax = _map_fig(geo, title)
     if av.empty:
         _empty(ax)
         return save(fig, staging, out, name)
     av = av.sort_values("frac", ascending=False)  # low availability drawn on top
     low = av[av["frac"] < 0.5]
-    sc = ax.scatter(av["lon"], av["lat"], c=av["frac"] * 100, s=14, cmap=FRAC_CMAP, vmin=0,
-                    vmax=100, edgecolor="white", linewidth=0.3)
+    sc = ax.scatter(av["lon"], av["lat"], c=av["frac"] * 100, s=16, cmap=FRAC_CMAP, vmin=0,
+                    vmax=100, edgecolor="white", linewidth=0.3, zorder=3, transform=_pc())
     if len(low):
-        ax.scatter(low["lon"], low["lat"], s=30, facecolor="none", edgecolor=CRIT, linewidth=1.0,
-                   label=f"< 50 % ({len(low)})")
-        ax.legend(loc="lower right")
-    cb = fig.colorbar(sc, ax=ax, shrink=0.6, pad=0.02)
+        ax.scatter(low["lon"], low["lat"], s=40, facecolor="none", edgecolor=CRIT, linewidth=1.0,
+                   label=f"< 50 % ({len(low)})", zorder=4, transform=_pc())
+        ax.legend(loc="lower right", frameon=True, framealpha=0.9)
+    cb = fig.colorbar(sc, ax=ax, shrink=0.55, pad=0.03)
     cb.set_label("% of hours with a value", color=INK2); cb.outline.set_visible(False)
-    _map_axes(ax, av["lon"], av["lat"])
+    return save(fig, staging, out, name)
+
+
+def map_fylke_density(counts: pd.DataFrame, geo, title: str, staging: Path, out: Path,
+                      name: str) -> Path:
+    """Fylker coloured by stations per 1000 km2 (counts: fylke, n)."""
+    style()
+    from cartopy.feature import ShapelyFeature
+    fig = plt.figure(figsize=(8, 9.2))
+    ax = geo.map_axes(fig, 1, 1, 1, extent=(4.0, 31.5, 57.7, 71.3))
     ax.set_title(title)
+    if not geo.fylker:
+        _empty(ax, "no fylke file")
+        return save(fig, staging, out, name)
+    n = counts.set_index("fylke")["n"]
+    dens = {f.name: 1000 * n.get(f.name, 0) / f.area_km2 for f in geo.fylker}
+    vmax = max(max(dens.values()), 1e-6)
+    cmap = FRAC_CMAP
+    for f in geo.fylker:
+        col = cmap(dens[f.name] / vmax)
+        ax.add_feature(ShapelyFeature([f.geom], _pc()), facecolor=col, edgecolor="white",
+                       linewidth=0.6, zorder=2)
+        pt = f.geom.representative_point()
+        ax.text(pt.x, pt.y, f"{dens[f.name]:.1f}", transform=_pc(), ha="center", va="center",
+                fontsize=8, color="white" if dens[f.name] / vmax > 0.45 else INK, zorder=3)
+    sm = plt.cm.ScalarMappable(cmap=cmap, norm=plt.Normalize(0, vmax))
+    cb = fig.colorbar(sm, ax=ax, shrink=0.55, pad=0.03)
+    cb.set_label("stations per 1000 km²", color=INK2); cb.outline.set_visible(False)
+    return save(fig, staging, out, name)
+
+
+# ------------------------------------------------------------------ G elevation, fylker
+def elevation_figure(panels: list[tuple[str, pd.DataFrame, pd.DataFrame | None]], land: pd.Series | None,
+                     labels: list[str], title: str, staging: Path, out: Path, name: str) -> Path:
+    """panels: (label, CASE v3 stations, CASE v2 stations) with column band.
+    Left: stations per elevation band, CASE v3 vs CASE v2. Right: share of CASE v3 stations
+    per band next to the share of land area (DEM)."""
+    style()
+    n = len(panels)
+    fig, axes = plt.subplots(1, n + 1, figsize=(4.0 * (n + 1), 4.2))
+    y = np.arange(len(labels))
+    for ax, (lab, d3, d2) in zip(axes, panels):
+        c3 = d3["band"].value_counts().reindex(labels, fill_value=0)
+        h = 0.38
+        ax.barh(y - h / 2, c3.values, height=h, color=V3, label=f"CASE v3 ({int(c3.sum())})")
+        if d2 is not None and len(d2):
+            c2 = d2["band"].value_counts().reindex(labels, fill_value=0)
+            ax.barh(y + h / 2, c2.values, height=h, color=V2, label=f"CASE v2 ({int(c2.sum())})")
+        for yy, v in zip(y, c3.values):
+            ax.text(v, yy - h / 2, f" {v}", va="center", fontsize=8, color=INK)
+        ax.set_yticks(y, labels)
+        ax.invert_yaxis()
+        ax.set_title(lab)
+        ax.legend(loc="lower right", fontsize=8)
+        ax.grid(axis="y", visible=False)
+    ax = axes[-1]
+    if land is not None and len(land):
+        ax.barh(y, land.reindex(labels, fill_value=0).values * 100, height=0.75, color="#d9d9d9",
+                label="land area (DEM)")
+    marks = ["o", "s", "D", "^"]
+    for i, (lab, d3, _) in enumerate(panels):
+        sh = d3["band"].value_counts(normalize=True).reindex(labels, fill_value=0) * 100
+        ax.plot(sh.values, y, marker=marks[i % 4], color=SERIES[[0, 2, 6, 4][i % 4]], lw=1.4,
+                label=lab)
+    ax.set_yticks(y, labels)
+    ax.invert_yaxis()
+    ax.set_xlabel("%")
+    ax.set_title("share per band: stations vs land")
+    ax.legend(loc="lower right", fontsize=8)
+    ax.grid(axis="y", visible=False)
+    axes[0].set_ylabel("elevation (m a.s.l.)")
+    fig.suptitle(title, x=0.01, ha="left", fontweight="bold")
+    fig.tight_layout(rect=(0, 0, 1, 0.94))
+    return save(fig, staging, out, name)
+
+
+def fylke_figure(panels: list[tuple[str, pd.DataFrame, pd.DataFrame | None]], fylker: list[str],
+                 title: str, staging: Path, out: Path, name: str) -> Path:
+    """Stations per fylke (column fylke), CASE v3 vs CASE v2, one panel per element."""
+    style()
+    n = len(panels)
+    fig, axes = plt.subplots(1, n, figsize=(4.4 * n, 0.36 * len(fylker) + 1.8), sharey=True)
+    axes = np.atleast_1d(axes)
+    y = np.arange(len(fylker))
+    h = 0.38
+    for ax, (lab, d3, d2) in zip(axes, panels):
+        c3 = d3["fylke"].value_counts().reindex(fylker, fill_value=0)
+        ax.barh(y - h / 2, c3.values, height=h, color=V3, label=f"CASE v3 ({int(c3.sum())})")
+        if d2 is not None and len(d2):
+            c2 = d2["fylke"].value_counts().reindex(fylker, fill_value=0)
+            ax.barh(y + h / 2, c2.values, height=h, color=V2, label=f"CASE v2 ({int(c2.sum())})")
+        for yy, v in zip(y, c3.values):
+            ax.text(v, yy - h / 2, f" {v}", va="center", fontsize=8, color=INK)
+        ax.set_title(lab)
+        ax.legend(loc="lower right", fontsize=8)
+        ax.grid(axis="y", visible=False)
+    axes[0].set_yticks(y, fylker)
+    axes[0].invert_yaxis()
+    fig.suptitle(title, x=0.01, ha="left", fontweight="bold")
+    fig.tight_layout(rect=(0, 0, 1, 0.95))
     return save(fig, staging, out, name)
 
 

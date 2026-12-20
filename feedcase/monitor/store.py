@@ -310,9 +310,9 @@ def read_stations(path: Path) -> pd.DataFrame | None:
     if not path.is_file():
         return None
     if path.stat().st_size == 0:
-        return pd.DataFrame(columns=["sourceId", "lon", "lat", "value"])
+        return pd.DataFrame(columns=["sourceId", "lon", "lat", "z", "value"])
     df = pd.read_csv(path, sep=";", dtype={"sourceId": str}, na_values=["NA"])
-    return df[["sourceId", "lon", "lat", "value"]]
+    return df[["sourceId", "lon", "lat", "z", "value"]]
 
 
 def availability(cfg: Config, s: MonitorSettings, element: str, end: dt.datetime,

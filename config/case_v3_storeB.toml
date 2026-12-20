@@ -289,4 +289,10 @@ baseline_days = 30
 recount_hours = 72
 expected_jobs = 112
 compare_v2 = true
+# maps: local Natural Earth copy (cartopy data_dir; never downloaded by the monitor) and the
+# 2024 fylker (lon/lat, fields fylkesnumm, fylkesnavn, SHAPE_Area in m2); DEM from [dem] file
+naturalearth_dir = "/lustre/storeB/project/metkl/senorge2/geoinfo/naturalearth"
+fylker_shp = "/lustre/storeB/project/metkl/senorge2/geoinfo/kin2100_2024_geoinfo/fylker2024.shp"
+# lower edges of the elevation bands (m); the last band is open
+elevation_bands = [0, 100, 300, 500, 800, 1200]
 providers = ["frost_Norway", "fmi_Finland", "smhi_Sweden", "dmi_Denmark"]

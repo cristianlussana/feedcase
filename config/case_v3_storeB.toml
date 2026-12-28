@@ -21,6 +21,7 @@ frost = "frost_Norway"
 fmi = "fmi_Finland"
 smhi = "smhi_Sweden"
 dmi = "dmi_Denmark"
+pws = "pws_Nordic"
 
 [dmi]
 # DMI open data metObs (raw observations), no key; see feedcase/providers/dmi.py and the
@@ -58,6 +59,21 @@ parallel = 4
 # quality codes kept (as CASE v2: G, Y and missing)
 quality_ok = ["G", "Y", ""]
 
+[pws]
+# PWS (private weather stations) from the MET Nordic hourly station files (docs/pws.md).
+# For each hour the first existing file of the list is used (hour-ending UTC).
+ta = ["/lustre/arkivB/projects/metproduction/yr_short/%Y/%m/%d/obs_ta_%Y%m%dT%HZ.txt",
+      "/lustre/storeB/project/metkl/klinogrid/archive/met_nordic_analysis/v3_work/%Y/%m/%d/obs_ta_%Y%m%dT%HZ.txt"]
+rr = ["/lustre/arkivB/projects/metproduction/yr_short/%Y/%m/%d/obs_rr1_%Y%m%dT%HZ.txt",
+      "/lustre/storeB/project/metkl/klinogrid/archive/met_nordic_analysis/v4_work/%Y/%m/%d/obs_rr1_%Y%m%dT%HZ.txt"]
+# 3 Netatmo, 5 SVV, 6 Bergen, 8 Luftambulanse, 9 Holfuy, 10 Cordulus
+prids = [3, 5, 6, 8, 9, 10]
+# providers whose positions jitter: one station within this distance (m), same elevation
+cluster_m = { "10" = 50.0 }
+min_files = 0.7       # a day window needs files for >= 70 % of its 24 hours
+minfrac_ta = 0.95     # station: observed + filled >= ceil(0.95 x file-hours)
+minfrac_rr = 0.98
+
 [cycle]
 # feedcase cycle hourly|catchup|daily|dailylate (see docs/operations.md)
 hourly_hours = 3          # hourly: hours H-2..H
@@ -67,6 +83,9 @@ daily_days = 3            # daily: Frost daily D-2..D
 fmi_daily_days = 4        # daily: FMI daily D-3..D
 smhi_daily_hours = [7, 12, 20]   # daily: SMHI official daily only in these runs (UTC)
 dmi_daily_days = 3        # daily: DMI TAN/TAX D-2..D (12-hour extremes at 06 and 18 UTC)
+pws_daily_hours = [7, 19]  # daily: PWS days D-2..D only in these runs (UTC)
+pws_daily_days = 3
+pws_late_days = 4         # dailylate: PWS D-4..D-1
 late_days = 14            # dailylate: D-14..D-1
 alert_runs = 3            # ALERT after this many hourly runs with 0 stations
 # monthly cycle: months done (2 = previous and current)

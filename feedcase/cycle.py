@@ -99,6 +99,17 @@ def make_fmi(cfg: Config, http: Http):
 
 
 # ----------------------------------------------------------------- aggregation
+def make_pws(cfg: Config):
+    """PWS stream (local MET Nordic station files, no downloads); DEM for missing elevations."""
+    from .pws import Pws
+    dem = None
+    demfile = cfg.get("dem", "file")
+    if demfile and Path(demfile).exists():
+        from .dem import Dem
+        dem = Dem(demfile, float(cfg.get("dem", "max_km", 2.0)))
+    return Pws(cfg, dem)
+
+
 def days_touched(hours, end_hour: int) -> set[dt.date]:
     """Days whose window (end_hour) contains one of the hours."""
     out = set()
@@ -137,6 +148,8 @@ class Cycle:
     def provider(self, name: str):
         if name in self.factories:
             return self.factories[name](self.cfg)
+        if name == "pws":
+            return make_pws(self.cfg)
         http = make_http(self.cfg, name)
         if name == "frost":
             from .providers.frost import Frost
@@ -224,7 +237,7 @@ class Cycle:
         self._hourly(int(self.opt("catchup_hours", 72)), smhi)
 
     def _daily(self, frost_days: tuple[int, int], fmi_days: tuple[int, int], smhi_period,
-               dmi_days: tuple[int, int] | None = None):
+               dmi_days: tuple[int, int] | None = None, pws_days: tuple[int, int] | None = None):
         dmi_days = dmi_days or frost_days
         f0, f1 = (self.D - dt.timedelta(days=k) for k in frost_days)
         m0, m1 = (self.D - dt.timedelta(days=k) for k in fmi_days)
@@ -235,15 +248,20 @@ class Cycle:
         if "dmi" in self.cfg.providers:
             d0, d1 = (self.D - dt.timedelta(days=k) for k in dmi_days)
             self.step("dmi", f"daily {d0}..{d1}", lambda p: p.daily(d0, d1))
+        if pws_days and "pws" in self.cfg.providers:
+            w0, w1 = (self.D - dt.timedelta(days=k) for k in pws_days)
+            self.step("pws", f"daily {w0}..{w1}", lambda p: p.daily(w0, w1))
 
     def run_daily(self):
         smhi = "latest-day" if self.H.hour in self.opt("smhi_daily_hours", [7, 12, 20]) else None
+        pws = ((int(self.opt("pws_daily_days", 3)) - 1, 0)
+               if self.H.hour in self.opt("pws_daily_hours", [7, 19]) else None)
         self._daily((int(self.opt("daily_days", 3)) - 1, 0), (int(self.opt("fmi_daily_days", 4)) - 1, 0), smhi,
-                    (int(self.opt("dmi_daily_days", 3)) - 1, 0))
+                    (int(self.opt("dmi_daily_days", 3)) - 1, 0), pws)
 
     def run_dailylate(self):
         n = int(self.opt("late_days", 14))
-        self._daily((n, 1), (n, 1), "latest-months")
+        self._daily((n, 1), (n, 1), "latest-months", None, (int(self.opt("pws_late_days", 4)), 1))
         self.compare()
         self.clean_logs()
 

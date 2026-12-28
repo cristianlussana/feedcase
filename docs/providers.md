@@ -123,3 +123,6 @@ Tests use these replies (`tests/data/dmi`).
 By hand: `uv run --frozen feedcase download --config ... --provider dmi --what hourly
 --from 2026-12-16T00 --to 2026-12-16T23` (`--what daily --from 2026-12-16`; `--elements`).
 History (metObs bulk zips per month, from 1953) comes later.
+
+## PWS (`pws_Nordic`)
+Private weather stations (Netatmo, SVV, Bergen, Luftambulanse, Holfuy, Cordulus) from the MET Nordic hourly station files; daily window files only. See `docs/pws.md`.

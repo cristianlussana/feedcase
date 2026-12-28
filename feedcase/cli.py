@@ -291,6 +291,22 @@ def cmd_compare(args: argparse.Namespace) -> int:
     return 0
 
 
+def cmd_pws(args: argparse.Namespace) -> int:
+    """PWS daily window files from the MET Nordic hourly station files (local, no downloads)."""
+    from .cycle import make_pws
+    cfg = load_config(args.config)
+    cfg.override_paths(args.path or [])
+    cfg.setup_tmp()
+    p = make_pws(cfg)
+    day = args.date_from
+    while day <= args.date_to:
+        res = p.daily(day, day)
+        n = sum(v[0] for v in res.values())
+        print(f"pws {day}: {len(res)} files, {n} station lines")
+        day += dt.timedelta(days=1)
+    return 0
+
+
 def cmd_monitor(args: argparse.Namespace) -> int:
     """Monitor tables, figures and index.html (see feedcase/monitor)."""
     from .monitor.run import run_monitor
@@ -395,6 +411,12 @@ def main(argv: list[str] | None = None) -> int:
     cp.set_defaults(func=cmd_compare)
 
     from .cycle import CYCLES
+    pw = sub.add_parser("pws", help="PWS daily files from the MET Nordic hourly station files ([pws])")
+    pw.add_argument("--config", required=True)
+    pw.add_argument("--from", dest="date_from", type=_date, required=True)
+    pw.add_argument("--to", dest="date_to", type=_date, required=True)
+    pw.add_argument("--path", action="append", help="KEY=PATTERN path override")
+    pw.set_defaults(func=cmd_pws)
     mn = sub.add_parser("monitor", help="monitor figures and index.html ([monitor] in the config)")
     mn.add_argument("--config", required=True)
     mn.add_argument("--path", action="append", help="KEY=PATTERN path override")

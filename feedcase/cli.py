@@ -325,6 +325,17 @@ def cmd_pws(args: argparse.Namespace) -> int:
     return 0
 
 
+def cmd_eu_move(args: argparse.Namespace) -> int:
+    """Move the European streams' files from raw/ to eu/<nation>/raw/ (one-off)."""
+    from .eumove import eu_move
+    cfg = load_config(args.config)
+    cfg.override_paths(args.path or [])
+    stats = eu_move(cfg, args.from_year, args.dry_run)
+    for k, v in sorted(stats.items()):
+        print(f"{k}: {v}")
+    return 0
+
+
 def cmd_monitor(args: argparse.Namespace) -> int:
     """Monitor tables, figures and index.html (see feedcase/monitor)."""
     from .monitor.run import run_monitor
@@ -435,6 +446,12 @@ def main(argv: list[str] | None = None) -> int:
     pw.add_argument("--to", dest="date_to", type=_date, required=True)
     pw.add_argument("--path", action="append", help="KEY=PATTERN path override")
     pw.set_defaults(func=cmd_pws)
+    em = sub.add_parser("eu-move", help="one-off: move European streams' files to eu/<nation>/raw")
+    em.add_argument("--config", required=True)
+    em.add_argument("--from-year", type=int, default=2000)
+    em.add_argument("--dry-run", action="store_true")
+    em.add_argument("--path", action="append", help="KEY=PATTERN path override")
+    em.set_defaults(func=cmd_eu_move)
     mn = sub.add_parser("monitor", help="monitor figures and index.html ([monitor] in the config)")
     mn.add_argument("--config", required=True)
     mn.add_argument("--path", action="append", help="KEY=PATTERN path override")

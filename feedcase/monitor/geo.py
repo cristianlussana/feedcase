@@ -63,7 +63,7 @@ class Geo:
             else:
                 import cartopy.io.shapereader as shp
                 from shapely.geometry import box
-                bb = box(EXTENT[0] - 8, EXTENT[2] - 4, EXTENT[1] + 8, EXTENT[3] + 4)
+                bb = box(-35.0, 25.0, 60.0, 82.0)       # Nordic maps and the Europe section
                 self._shapes[key] = [g for g in shp.Reader(str(p)).geometries() if g.intersects(bb)]
         return self._shapes[key]
 

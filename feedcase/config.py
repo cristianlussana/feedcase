@@ -73,11 +73,25 @@ class Config:
                 if (provider is None or d.provider == provider)
                 and (end_hour is None or d.end_hour == end_hour)]
 
-    def folder(self, key: str, when: dt.datetime | dt.date | None = None) -> Path:
-        """Folder for `key`; strftime patterns are filled in with `when` (UTC)."""
+    def nation(self, provider: str | None) -> str | None:
+        """Nation folder of a European stream ([eu] table), else None."""
+        if not provider:
+            return None
+        return (self.sections.get("eu") or {}).get(provider)
+
+    def folder(self, key: str, when: dt.datetime | dt.date | None = None,
+               provider: str | None = None) -> Path:
+        """Folder for `key`; strftime patterns are filled in with `when` (UTC). For a
+        European stream ([eu] table) the data folders (hour01, day, month) are under
+        {root}/eu/<nation>/ instead of {root}/."""
         if key not in self.paths:
             raise ConfigError(f"unknown path key {key!r}")
         pattern = self.paths[key]
+        nation = self.nation(provider) if key in ("hour01", "day", "month") else None
+        if nation:
+            root = self.paths["root"].rstrip("/")
+            if pattern.startswith(root + "/"):
+                pattern = f"{root}/eu/{nation}" + pattern[len(root):]
         if "%" in pattern:
             if when is None:
                 raise ConfigError(f"path {key!r} needs a date: {pattern}")

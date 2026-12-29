@@ -127,6 +127,15 @@ History (metObs bulk zips per month, from 1953) comes later.
 ## PWS (`pws_Nordic`)
 Private weather stations (Netatmo, SVV, Bergen, Luftambulanse, Holfuy, Cordulus) from the MET Nordic hourly station files; daily window files only. See `docs/pws.md`.
 
+## European streams: layout (patch 0033, 29 Dec 2026)
+Every non-Nordic national stream (the `[eu]` table: stream -> nation, lowercase English) writes under
+`{root}/eu/<nation>/raw/{hour01,day,month}/…` with the usual CASE names and format (e.g.
+`eu/lithuania/raw/hour01/2026/12/29/lt_Lithuania_TA_2026122912.txt`). Logs, summary lines and locks
+stay in `{root}/log` and `{root}/run`. Aggregation, monthly files and the monitor (separate "Europe"
+section) read each stream from its own folder. Files written before 0033 under `raw/` are moved once
+with `feedcase eu-move --config … --from-year 2016` (`--dry-run` first; existing destination files win,
+missing stations are added; report in `run/eu_move_*.txt`).
+
 ## Baltic states (`lt_Lithuania`, `lv_Latvia`, `ee_Estonia`; 29 Dec 2026)
 Code `feedcase/providers/baltic.py`; step 0 on PPI 29 Dec 2026 (`case3_baltic_step0.py`). No keys.
 Values as delivered, rounded to the CASE v2 decimals; precipitation -0.1 -> 0. Daily values are

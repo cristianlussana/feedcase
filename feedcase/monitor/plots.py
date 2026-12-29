@@ -250,9 +250,9 @@ def _pc():
     return ccrs.PlateCarree()
 
 
-def _map_fig(geo, title):
+def _map_fig(geo, title, extent=None):
     fig = plt.figure(figsize=(8, 9.2))
-    ax = geo.map_axes(fig, 1, 1, 1)
+    ax = geo.map_axes(fig, 1, 1, 1, **({"extent": extent} if extent else {}))
     ax.set_title(title)
     return fig, ax
 
@@ -278,9 +278,9 @@ def map_coverage(v3: pd.DataFrame, v2: pd.DataFrame | None, title: str, geo, sta
 
 
 def map_values(df: pd.DataFrame, title: str, unit: str, geo, staging: Path, out: Path, name: str,
-               cmap="RdBu_r", vmin=None, vmax=None, center=None, size: float = 18) -> Path:
+               cmap="RdBu_r", vmin=None, vmax=None, center=None, size: float = 18, extent=None) -> Path:
     style()
-    fig, ax = _map_fig(geo, title)
+    fig, ax = _map_fig(geo, title, extent)
     d = df[df["value"].notna()]
     na = df[df["value"].isna()]
     if d.empty:
@@ -500,6 +500,20 @@ def pws_map_prid(df: pd.DataFrame, names: dict, geo, title: str, staging: Path, 
                    edgecolor="white" if big else "none", linewidth=0.3, zorder=4 if big else 2,
                    label=f"{names.get(p, p)} ({len(d)})", transform=_pc(), rasterized=True)
     leg = ax.legend(loc="lower right", frameon=True, framealpha=0.9, markerscale=2)
+    return save(fig, staging, out, name)
+
+
+def map_streams(df: pd.DataFrame, title: str, geo, extent, staging: Path, out: Path, name: str) -> Path:
+    """Stations of several streams (column provider), one colour per stream."""
+    style()
+    fig, ax = _map_fig(geo, title, extent)
+    if df.empty:
+        _empty(ax)
+        return save(fig, staging, out, name)
+    for i, (p, d) in enumerate(sorted(df.groupby("provider"))):
+        ax.scatter(d["lon"], d["lat"], s=14, color=PROVIDER_COLOR.get(p, SERIES[i % len(SERIES)]),
+                   edgecolor="white", linewidth=0.3, zorder=3, label=f"{p} ({len(d)})", transform=_pc())
+    ax.legend(loc="lower right", frameon=True, framealpha=0.9)
     return save(fig, staging, out, name)
 
 

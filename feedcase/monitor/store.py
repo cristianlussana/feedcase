@@ -51,13 +51,15 @@ class MonitorSettings:
     jobs_days: int = 14
     compare_days: int = 60
     expected_jobs: int = 112
+    stem: str = ""                       # table name prefix ("" main, "eu_" Europe section)
 
     @classmethod
     def from_config(cls, cfg: Config) -> "MonitorSettings":
         g = lambda k, d=None: cfg.get("monitor", k, d)  # noqa: E731
         wanted = g("providers")
         providers = {p: pre for p, pre in cfg.providers.items()
-                     if wanted is None or pre in wanted or p in wanted}
+                     if (wanted is None or pre in wanted or p in wanted) and not cfg.nation(p)
+                     and p != "pws"}
         v2 = None
         if g("compare_v2", True):
             root = cfg.get("compare", "v2_root")
@@ -130,7 +132,7 @@ def update_hourly_counts(cfg: Config, s: MonitorSettings, now: dt.datetime) -> p
     end = now.replace(minute=0, second=0, microsecond=0)
     start = end - dt.timedelta(days=max(s.baseline_days, s.hourly_window_days))
     months = _months(start, end)
-    old = _read_months(s.cache_dir, "hour01", months, ["time"])
+    old = _read_months(s.cache_dir, s.stem + "hour01", months, ["time"])
     done = set()
     if not old.empty:
         keep = old[old["time"] < end - dt.timedelta(hours=s.recount_hours)]
@@ -139,9 +141,9 @@ def update_hourly_counts(cfg: Config, s: MonitorSettings, now: dt.datetime) -> p
         keep = old
     rows, t = [], start
     while t <= end:
-        d3 = cfg.folder("hour01", t)
         d2 = s.v2_raw / "hour01" / f"{t:%Y/%m/%d}" if s.v2_raw else None
         for prov, pre in s.providers.items():
+            d3 = cfg.folder("hour01", t, prov)
             for el in s.hourly_elements:
                 if (pd.Timestamp(t), prov, el) in done:
                     continue
@@ -153,13 +155,13 @@ def update_hourly_counts(cfg: Config, s: MonitorSettings, now: dt.datetime) -> p
     new["time"] = pd.to_datetime(new["time"])
     df = pd.concat([x for x in (keep, new) if not x.empty], ignore_index=True)
     # keep whole months already stored outside the window
-    allold = _read_months(s.cache_dir, "hour01", months, ["time"])
+    allold = _read_months(s.cache_dir, s.stem + "hour01", months, ["time"])
     if not allold.empty:
         df = pd.concat([allold[allold["time"] < start], df], ignore_index=True)
     df = df.drop_duplicates(["time", "provider", "element"], keep="last")
     for c in ("n_v3", "n_v2"):
         df[c] = pd.to_numeric(df[c]).astype("Int64")
-    _write_months(s.cache_dir, "hour01", df, "time")
+    _write_months(s.cache_dir, s.stem + "hour01", df, "time")
     return df[df["time"] >= start].reset_index(drop=True)
 
 
@@ -167,7 +169,7 @@ def update_daily_counts(cfg: Config, s: MonitorSettings, now: dt.datetime) -> pd
     today = now.date()
     start = today - dt.timedelta(days=max(s.baseline_days, s.daily_window_days))
     months = _months(dt.datetime.combine(start, dt.time()), now)
-    allold = _read_months(s.cache_dir, "day", months, ["date"])
+    allold = _read_months(s.cache_dir, s.stem + "day", months, ["date"])
     limit = pd.Timestamp(today - dt.timedelta(days=max(1, s.recount_hours // 24 + 14)))
     done = set()
     keep = allold
@@ -176,9 +178,9 @@ def update_daily_counts(cfg: Config, s: MonitorSettings, now: dt.datetime) -> pd
         done = set(zip(keep["date"], keep["provider"], keep["element"], keep["window"]))
     rows, d = [], start
     while d <= today:
-        d3 = cfg.folder("day", d)
         d2 = s.v2_raw / "day" / f"{d:%Y/%m/%d}" if s.v2_raw else None
         for prov, pre in s.providers.items():
+            d3 = cfg.folder("day", d, prov)
             for el in s.daily_elements:
                 for w in s.daily_windows:
                     if (pd.Timestamp(d), prov, el, w) in done:
@@ -193,7 +195,7 @@ def update_daily_counts(cfg: Config, s: MonitorSettings, now: dt.datetime) -> pd
     df = df.drop_duplicates(["date", "provider", "element", "window"], keep="last")
     for c in ("n_v3", "n_v2"):
         df[c] = pd.to_numeric(df[c]).astype("Int64")
-    _write_months(s.cache_dir, "day", df, "date")
+    _write_months(s.cache_dir, s.stem + "day", df, "date")
     return df[df["date"] >= pd.Timestamp(start)].reset_index(drop=True)
 
 
@@ -297,10 +299,13 @@ def update_freshness(cfg: Config, s: MonitorSettings, hourly: pd.DataFrame,
     newest["lag_h"] = (stamp - newest["time"]).dt.total_seconds() / 3600.0
     newest = newest.rename(columns={"time": "newest"})[["run", "provider", "element", "newest", "lag_h"]]
     months = _months(now - dt.timedelta(days=s.jobs_days), now)
-    old = _read_months(s.cache_dir, "fresh", months, ["run", "newest"])
-    df = pd.concat([x for x in (old, newest) if not x.empty], ignore_index=True)
+    old = _read_months(s.cache_dir, s.stem + "fresh", months, ["run", "newest"])
+    parts = [x for x in (old, newest) if not x.empty]
+    if not parts:
+        return pd.DataFrame(columns=["run", "provider", "element", "newest", "lag_h"])
+    df = pd.concat(parts, ignore_index=True)
     df = df.drop_duplicates(["run", "provider", "element"], keep="last")
-    _write_months(s.cache_dir, "fresh", df, "run")
+    _write_months(s.cache_dir, s.stem + "fresh", df, "run")
     return df[df["run"] >= stamp - pd.Timedelta(days=s.jobs_days)].reset_index(drop=True)
 
 
@@ -322,7 +327,7 @@ def availability(cfg: Config, s: MonitorSettings, element: str, end: dt.datetime
     for k in range(hours):
         t = end - dt.timedelta(hours=k)
         for prov, pre in s.providers.items():
-            df = read_stations(cfg.folder("hour01", t) / f"{pre}_{element}_{t:%Y%m%d%H}.txt")
+            df = read_stations(cfg.folder("hour01", t, prov) / f"{pre}_{element}_{t:%Y%m%d%H}.txt")
             if df is None:
                 continue
             for sid, lon, lat in df.loc[df["value"].notna(), ["sourceId", "lon", "lat"]].itertuples(index=False):

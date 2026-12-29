@@ -34,14 +34,14 @@ def window_label(end_hour: int) -> str:
 
 
 def hourly_path(cfg: Config, provider: str, code: str, when: dt.datetime) -> Path:
-    return cfg.folder("hour01", when) / hourly_name(cfg.prefix(provider), code, when)
+    return cfg.folder("hour01", when, provider) / hourly_name(cfg.prefix(provider), code, when)
 
 
 def daily_path(cfg: Config, provider: str, code: str, day: dt.date,
                window: str | None = None) -> Path:
-    return cfg.folder("day", day) / daily_name(cfg.prefix(provider), code, day, window)
+    return cfg.folder("day", day, provider) / daily_name(cfg.prefix(provider), code, day, window)
 
 
 def monthly_path(cfg: Config, provider: str, code: str, month: dt.date,
                  window: str | None = None) -> Path:
-    return cfg.folder("month", month) / monthly_name(cfg.prefix(provider), code, month, window)
+    return cfg.folder("month", month, provider) / monthly_name(cfg.prefix(provider), code, month, window)

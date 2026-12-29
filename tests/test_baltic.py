@@ -112,3 +112,30 @@ def test_estonia(cfg):
     assert rows(next(Path(k) for k in out if "_UU_" in k))["EE26038"].value == "91"
     assert Estonia(cfg, http).hourly(t - dt.timedelta(hours=5), t - dt.timedelta(hours=3)) == {}
     assert ascii_id("Pärnu jõgi") == "Parnu_jogi"
+
+
+def test_eu_layout_and_move(cfg):
+    """European streams write under eu/<nation>/raw; eu-move moves old files (merging)."""
+    from feedcase.eumove import eu_move
+    from feedcase.names import daily_path, hourly_path
+    from feedcase.stationfile import Row, write_station_file
+    root = Path(cfg.paths["root"])
+    t = dt.datetime(2026, 12, 28, 12)
+    assert hourly_path(cfg, "lt", "TA", t) == root / "eu/lithuania/raw/hour01/2026/12/28/lt_Lithuania_TA_2026122812.txt"
+    assert hourly_path(cfg, "frost", "TA", t) == root / "raw/hour01/2026/12/28/frost_Norway_TA_2026122812.txt"
+    assert daily_path(cfg, "ee", "RR", t.date(), "06to06").parts[-8:-5] == ("eu", "estonia", "raw")
+    old = root / "raw/hour01/2026/12/28/lt_Lithuania_TA_2026122812.txt"
+    write_station_file(old, [Row.from_values("LTa", 25, 54, 1, 1.0), Row.from_values("LTb", 25, 55, 1, 2.0)])
+    new = hourly_path(cfg, "lt", "TA", t)
+    write_station_file(new, [Row.from_values("LTa", 25, 54, 1, 9.0)])
+    other = root / "raw/hour01/2026/12/28/frost_Norway_TA_2026122812.txt"
+    write_station_file(other, [Row.from_values("SN1", 10, 60, 1, 1.0)])
+    old2 = root / "raw/day/2025/12/30/lv_Latvia_RR_06to06_20251230.txt"
+    write_station_file(old2, [Row.from_values("LVx", 24, 57, 1, 0.5)])
+    assert eu_move(cfg, 2016, dry_run=True)["lt_Lithuania merged"] == 1 and old.exists()
+    st = eu_move(cfg, 2016)
+    assert st["lt_Lithuania merged"] == 1 and st["lv_Latvia moved"] == 1
+    assert not old.exists() and other.exists() and not old2.exists()
+    got = {r.sourceId: r.value for r in read_station_file(new)}
+    assert got == {"LTa": "9", "LTb": "2"}                 # newer file wins, missing station added
+    assert (root / "eu/latvia/raw/day/2025/12/30/lv_Latvia_RR_06to06_20251230.txt").is_file()

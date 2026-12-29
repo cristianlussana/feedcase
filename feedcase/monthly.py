@@ -67,13 +67,13 @@ def daily_files(cfg: Config, month: dt.date) -> dict:
                      r"(?:_(?P<win>\d\dto\d\d))?_(?P<d>\d{8})\.txt$")
     out = defaultdict(dict)
     for day in month_days(month):
-        folder = cfg.folder("day", day)
-        if not folder.is_dir():
-            continue
-        for p in folder.glob("*.txt"):
+        folders = {cfg.folder("day", day, prov) for prov in cfg.providers}
+        for p in sorted(p for f in folders if f.is_dir() for p in f.glob("*.txt")):
             m = pat.match(p.name)
             if not m or m.group("prefix") not in prefixes or m.group("d") != f"{day:%Y%m%d}":
                 continue
+            if p.parent != cfg.folder("day", day, prefixes[m.group("prefix")]):
+                continue            # a stream's files count only in its own folder
             out[(prefixes[m.group("prefix")], m.group("el"), m.group("win"))][day] = p
     return out
 

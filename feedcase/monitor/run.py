@@ -79,7 +79,8 @@ def provider_status(prov: str, hourly: pd.DataFrame, jobs: pd.DataFrame, fresh: 
 
 
 def write_index(out: Path, staging: Path, now: dt.datetime, status: list[dict],
-                sections: list[tuple[str, list[str]]], alerts: list[str], pws_status: dict | None = None) -> Path:
+                sections: list[tuple[str, list[str]]], alerts: list[str], pws_status: dict | None = None,
+                eu_status: list[dict] | None = None) -> Path:
     colors = {"ok": "#0aac23", "warning": "#fbb315", "critical": "#dc3c3d"}
     icons = {"ok": "&#10003;", "warning": "!", "critical": "&#10007;"}
     rows = "".join(
@@ -97,10 +98,14 @@ def write_index(out: Path, staging: Path, now: dt.datetime, status: list[dict],
     pre = {"PWS (private weather stations)": (
         "<p class='sub'>Private weather stations (Netatmo, SVV, Bergen, Luftambulanse, Holfuy, Cordulus) "
         "from the MET Nordic station files; shown apart from the other streams.</p>"
-        + (status_table([pws_status]) if pws_status else ""))}
+        + (status_table([pws_status]) if pws_status else "")),
+        "Europe (lower-priority national streams)": (
+        "<p class='sub'>National streams outside the Nordic countries (data under eu/&lt;nation&gt;/), "
+        "run in the low-priority eu cycles; shown apart from the Nordic streams.</p>"
+        + (status_table(eu_status) if eu_status else ""))}
     body = "".join(
         f"<h2 id='{t.split()[0].lower()}'>{html.escape(t)}</h2>{pre.get(t, '')}"
-        f"<div class='{'maps' if t in ('Maps', 'PWS (private weather stations)') else ''}'>"
+        f"<div class='{'maps' if t in ('Maps', 'PWS (private weather stations)', 'Europe (lower-priority national streams)') else ''}'>"
         + "".join(f"<a href='{n}'><img src='{n}' alt='{html.escape(n)}' loading='lazy'></a>" for n in imgs)
         + "</div>"
         for t, imgs in sections)
@@ -179,7 +184,9 @@ def run_monitor(cfg: Config, now: dt.datetime | None = None) -> list[Path]:
     written += v2
 
     # D, E
-    ops = [plots.jobs_figure(jobs[jobs["provider"] != "pws"] if len(jobs) else jobs, s.expected_jobs,
+    eu = [pv for pv in cfg.providers if cfg.nation(pv)]
+    mainjobs = jobs[~jobs["provider"].isin(["pws"] + eu) & ~jobs["cycle"].str.startswith("eu_")] if len(jobs) else jobs
+    ops = [plots.jobs_figure(mainjobs, s.expected_jobs,
                              st, out, "jobs.png"),
            plots.freshness_figure(fresh, "TA", st, out, "freshness_TA.png"),
            plots.freshness_figure(fresh, "RR_1", st, out, "freshness_RR_1.png")]
@@ -281,6 +288,16 @@ def run_monitor(cfg: Config, now: dt.datetime | None = None) -> list[Path]:
                                        "reasons": [f"monitor PWS section failed: {exc}"], "lines": []}
     written += pws_written
 
+    # Europe: separate section, own figures (never mixed with the Nordic streams)
+    from . import europe
+    try:
+        eu_written, eu_status = europe.figures(cfg, s, geo, now, jobs, provider_status)
+    except Exception as exc:
+        log.exception("monitor: Europe section failed: %s", exc)
+        eu_written, eu_status = [], [{"provider": "europe", "level": "critical",
+                                      "reasons": [f"monitor Europe section failed: {exc}"], "lines": []}]
+    written += eu_written
+
     def names(ps):
         return [p.name for p in ps]
     sections = [("Overview", ["status.png"]),
@@ -291,7 +308,9 @@ def run_monitor(cfg: Config, now: dt.datetime | None = None) -> list[Path]:
                 ("Maps", names(maps))]
     if pws_status:
         sections.append(("PWS (private weather stations)", names(pws_written)))
-    written.append(write_index(out, st, now, status, sections, alerts, pws_status))
+    if eu_status:
+        sections.append(("Europe (lower-priority national streams)", names(eu_written)))
+    written.append(write_index(out, st, now, status, sections, alerts, pws_status, eu_status))
     return written
 
 

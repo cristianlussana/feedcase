@@ -47,3 +47,10 @@ days; warning: TAM < 80 % of the 30-day median or a failed pws step in 24 h) and
 complete day), `pws_elevation.png`, `pws_fylker.png`, `pws_map_fylke.png`. Tables:
 `pws_day_YYYYMM.csv` (date;element;prid;n; last `pws_recount_days` = 8 days recounted) and
 `pws_month.csv` (from the monthly files). The page is pure ASCII (`&middot;`).
+
+## Europe section (separate)
+The European streams (`[eu]` table) are not in the main figures; their own section has a status
+table per stream (same rules as the main status), `eu_heat_hourly_<p>.png`, `eu_heat_daily_<p>.png`,
+`eu_jobs.png` (eu cycles only, expected `eu_expected_jobs` = 50 per day), `eu_freshness_TA.png`,
+`eu_map_streams.png` and `eu_map_TA.png` (extent from the stations). Tables `eu_hour01_*`, `eu_day_*`,
+`eu_fresh_*` in the cache folder. `jobs.png` shows the main streams and cycles only.

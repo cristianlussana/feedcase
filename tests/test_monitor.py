@@ -185,6 +185,8 @@ def test_full_run_draws_everything(cfg, tmp_path):
     page = (out / "index.html").read_text()
     assert "heat_hourly_smhi.png" in page and "CASE v3 monitor" in page
     assert "PWS (private weather stations)" in page and "heat_hourly_pws" not in page
+    assert "Europe (lower-priority national streams)" in page and "eu_jobs.png" in page
+    assert "src='heat_hourly_lt.png'" not in page and "eu_heat_hourly_lt.png" in page
     assert all(ord(ch) < 128 for ch in page)
     assert (Path(cfg.paths["root"]) / "monitor/pws_day_202612.csv").is_file()
     assert not list(Path(cfg.sections["monitor"]["staging_dir"]).glob("*.part*"))

@@ -126,3 +126,31 @@ History (metObs bulk zips per month, from 1953) comes later.
 
 ## PWS (`pws_Nordic`)
 Private weather stations (Netatmo, SVV, Bergen, Luftambulanse, Holfuy, Cordulus) from the MET Nordic hourly station files; daily window files only. See `docs/pws.md`.
+
+## Baltic states (`lt_Lithuania`, `lv_Latvia`, `ee_Estonia`; 29 Dec 2026)
+Code `feedcase/providers/baltic.py`; step 0 on PPI 29 Dec 2026 (`case3_baltic_step0.py`). No keys.
+Values as delivered, rounded to the CASE v2 decimals; precipitation -0.1 -> 0. Daily values are
+window files from the hourly files (`[aggregate]`, as DMI).
+**Lower priority:** they run only in their own cycles `eu_hourly` (cron 9,39 every hour, hours H-2..H)
+and `eu_catchup` (02:50 and 14:50, last 72 h), lock group `eu`, SGE priority -100, separate ALERT state
+(`run/eu_hourly_counts.json`), so they never delay or block the Frost/FMI/SMHI/DMI cycles.
+
+| CASE | Lithuania (api.meteo.lt) | Latvia (data.gov.lv) | Estonia (observations XML) |
+|---|---|---|---|
+| TA | airTemperature | TDRY (at HH) | airtemperature |
+| UU | relativeHumidity | RLH | relativehumidity |
+| PR | seaLevelPressure | PRSL | – (airpressure: sea level not confirmed) |
+| FF / DD / FG | windSpeed / windDirection / windGust | WNS10 / WNDD10 / WPGST | windspeed / winddirection / windspeedmax |
+| RR_1 | precipitation | HPRAB (hourly total) | precipitations (last hour) |
+| TAX_1 / TAN_1 | – | HATMX / HATMN | – |
+
+- **Lithuania** (LHMT): 52 stations (`LT<code>`, e.g. `LTvilniaus-ams`), hourly at :00 UTC, one request
+  per station and day; wind ~25 stations, pressure ~23. No elevation: z from the DEM. History from ~2017
+  (earlier days: 404, skipped). eu_hourly asks H-2..H (52-104 requests), eu_catchup the last 72 h.
+- **Latvia** (LVGMC, CC0): 34 stations (`LV<STATION_ID>`), stamps in UTC (checked 29 Dec 2026), z from
+  the station list. Hourly runs read the operational CSV (last 48 h, 1.5 MB); hours older than 47 h only
+  by hand from the archive CSVs (last 365 days, ~300 MB): `feedcase download --provider lv --what hourly
+  --from <YYYY-MM-DDTHH> --to <...>`. TAX/TAN windows from HATMX/HATMN (hourly extremes).
+- **Estonia** (Keskkonnaagentuur): one snapshot of ~154 stations (many hydrological; TA ~97, RR_1 ~49,
+  wind ~40), written for the hour of its timestamp (floored). Id `EE<wmocode>`, else `EE<name>` (ASCII).
+  No history and no catch-up: an hour missed by every run of that hour is lost. z from the DEM.

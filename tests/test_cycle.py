@@ -68,7 +68,7 @@ class Fake:
 
 
 def factories(calls, failing=(), stations=1):
-    return {n: (lambda cfg, n=n: Fake(cfg, n, calls, n in failing, stations)) for n in ("frost", "fmi", "smhi", "dmi")}
+    return {n: (lambda cfg, n=n: Fake(cfg, n, calls, n in failing, stations)) for n in ("frost", "fmi", "smhi", "dmi", "lt", "lv", "ee")}
 
 
 def test_days_touched():
@@ -194,3 +194,15 @@ def test_dailylate_runs_compare(cfg):
     Cycle(cfg, "dailylate", NOW.replace(hour=0), factories([])).run()
     out = Path(cfg.paths["root"]) / "compare/2026/12"
     assert (out / "compare_20261210.txt").exists() and (out / "compare_20261205.txt").exists()
+
+
+def test_eu_cycles_apart(cfg):
+    """Baltic streams run only in the eu cycles (own lock group), never in the main ones."""
+    from feedcase.cycle import LOCK_GROUP
+    calls = []
+    Cycle(cfg, "hourly", NOW, factories(calls)).run()
+    assert not {"lt", "lv", "ee"} & {c[0] for c in calls}
+    calls.clear()
+    Cycle(cfg, "eu_hourly", NOW, factories(calls)).run()
+    assert [c[0] for c in calls] == ["lt", "lv", "ee"]
+    assert LOCK_GROUP["eu_hourly"] == LOCK_GROUP["eu_catchup"] == "eu"

@@ -30,14 +30,18 @@ from .http import Http
 
 log = logging.getLogger("feedcase.cycle")
 
-CYCLES = ("hourly", "catchup", "daily", "dailylate", "monthly")
+CYCLES = ("hourly", "catchup", "daily", "dailylate", "monthly", "eu_hourly", "eu_catchup")
 LOCK_GROUP = {"hourly": "hourly", "catchup": "hourly", "daily": "daily", "dailylate": "daily",
-              "monthly": "monthly"}
+              "monthly": "monthly", "eu_hourly": "eu", "eu_catchup": "eu"}
 # elements watched for the ALERT file (0 stations in `alert_runs` hourly runs in a row)
 WATCH = {"frost": ("TA", "UU", "PR", "FF", "DD", "RR_1"),
          "fmi": ("TA", "UU", "PR", "FF", "DD", "RR_1"),
          "smhi": ("TA", "UU", "PR", "FF", "DD", "RR_1"),
          "dmi": ("TA", "UU", "PR", "FF", "DD", "RR_1")}
+EU_WATCH = {"lt": ("TA", "UU", "RR_1"),
+            "lv": ("TA", "UU", "PR", "FF", "DD", "RR_1"),
+            "ee": ("TA", "RR_1")}
+BALTIC = ("lt", "lv", "ee")
 
 
 class Busy(RuntimeError):
@@ -99,6 +103,14 @@ def make_fmi(cfg: Config, http: Http):
 
 
 # ----------------------------------------------------------------- aggregation
+def make_dem(cfg: Config):
+    demfile = cfg.get("dem", "file")
+    if demfile and Path(demfile).exists():
+        from .dem import Dem
+        return Dem(demfile, float(cfg.get("dem", "max_km", 2.0)))
+    return None
+
+
 def make_pws(cfg: Config):
     """PWS stream (local MET Nordic station files, no downloads); DEM for missing elevations."""
     from .pws import Pws
@@ -151,6 +163,9 @@ class Cycle:
         if name == "pws":
             return make_pws(self.cfg)
         http = make_http(self.cfg, name)
+        if name in BALTIC:
+            from .providers.baltic import make_baltic
+            return make_baltic(name, self.cfg, http, make_dem(self.cfg))
         if name == "frost":
             from .providers.frost import Frost
             return Frost(self.cfg, http)
@@ -226,6 +241,36 @@ class Cycle:
         except ValueError:
             return None
 
+    def _eu(self, nh: int):
+        """Lower-priority European streams ([cycle] eu_providers, default lt, lv, ee): own
+        cycles, own lock group ("eu") and own cron lines, so they never delay the main runs."""
+        hours = self._hours(nh)
+        a, b = hours[0], hours[-1]
+        out = {}
+        for name in self.opt("eu_providers", list(BALTIC)):
+            if name not in self.cfg.providers:
+                continue
+            a2 = a
+            if name == "lv":     # the operational file holds 48 h; the archive only by hand
+                a2 = max(a, self.H - dt.timedelta(hours=int(self.cfg.get("lv", "oper_hours", 47)) - 1))
+            out[name] = self.step(name, f"hourly {a2:%Y-%m-%dT%H}..{b:%Y-%m-%dT%H}",
+                                  lambda p, a2=a2: p.hourly(a2, b))
+        for prov, summary in out.items():
+            touched = {self._hour_of(path) for path in summary} - {None}
+            try:
+                aggregate_hours(self.cfg, prov, touched)
+            except Exception as exc:
+                log.exception("%s %s aggregation failed: %s", self.name, prov, exc)
+                self.results.append((prov, "aggregation", "FAIL", 0, 0, 0, 0, 0))
+        return out
+
+    def run_eu_hourly(self):
+        out = self._eu(int(self.opt("eu_hourly_hours", 3)))
+        self.alerts(out, watch=EU_WATCH, state_name="eu_hourly_counts.json")
+
+    def run_eu_catchup(self):
+        self._eu(int(self.opt("eu_catchup_hours", 72)))
+
     def run_hourly(self):
         out = self._hourly(int(self.opt("hourly_hours", 3)), "latest-hour")
         self.alerts(out)
@@ -300,17 +345,19 @@ class Cycle:
                 self.results.append(("compare", str(day), "FAIL", 0, 0, 0, 0, round(time.monotonic() - t0)))
 
     # ------------------------------------------------------------- housekeeping
-    def alerts(self, out: dict):
+    def alerts(self, out: dict, watch: dict | None = None, state_name: str = "hourly_counts.json"):
         """0 stations for a watched provider/element in `alert_runs` hourly runs in a row
         -> one line in log/ALERT_%Y%m%d.txt."""
-        state_file = self.cfg.folder("run") / "hourly_counts.json"
+        state_file = self.cfg.folder("run") / state_name
         try:
             state = json.loads(state_file.read_text())
         except (OSError, ValueError):
             state = {}
         runs = int(self.opt("alert_runs", 3))
         lines = []
-        for prov, codes in WATCH.items():
+        for prov, codes in (watch or WATCH).items():
+            if prov not in self.cfg.providers:
+                continue
             summary = out.get(prov, {})
             for code in codes:
                 n = sum(v[0] for k, v in summary.items()

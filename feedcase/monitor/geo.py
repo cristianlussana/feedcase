@@ -13,7 +13,7 @@ import pandas as pd
 
 log = logging.getLogger("feedcase.monitor")
 
-EXTENT = (3.0, 33.0, 54.0, 71.5)       # lon0, lon1, lat0, lat1
+EXTENT = (3.0, 33.0, 53.5, 71.5)       # lon0, lon1, lat0, lat1
 NORDIC = {"NOR": "Norway", "SWE": "Sweden", "FIN": "Finland", "DNK": "Denmark"}
 BANDS = [0, 100, 300, 500, 800, 1200]
 

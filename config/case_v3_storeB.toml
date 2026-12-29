@@ -22,6 +22,23 @@ fmi = "fmi_Finland"
 smhi = "smhi_Sweden"
 dmi = "dmi_Denmark"
 pws = "pws_Nordic"
+lt = "lt_Lithuania"
+lv = "lv_Latvia"
+ee = "ee_Estonia"
+
+[lt]
+# LHMT open data API (feedcase/providers/baltic.py, docs/providers.md); no key
+url = "https://api.meteo.lt/v1"
+
+[lv]
+# LVGMC open data on data.gov.lv (CC0): operational CSV = last 48 h (hourly runs), archive
+# CSVs = last 365 days (only by hand: feedcase download --provider lv --from <older than 47 h>)
+url = "https://data.gov.lv/dati/dataset/40d80be5-0c09-47c4-80f3-fad4bec19f33/resource"
+oper_hours = 47
+
+[ee]
+# Estonian Environment Agency observations XML: one snapshot (current hour only, no history)
+url = "https://www.ilmateenistus.ee/ilma_andmed/xml/observations.php"
 
 [dmi]
 # DMI open data metObs (raw observations), no key; see feedcase/providers/dmi.py and the
@@ -75,7 +92,11 @@ minfrac_ta = 0.95     # station: observed + filled >= ceil(0.95 x file-hours)
 minfrac_rr = 0.98
 
 [cycle]
-# feedcase cycle hourly|catchup|daily|dailylate (see docs/operations.md)
+# feedcase cycle hourly|catchup|daily|dailylate|monthly|eu_hourly|eu_catchup (docs/operations.md)
+# lower-priority European streams: own cycles eu_hourly (H-2..H) / eu_catchup (72 h), lock "eu"
+eu_providers = ["lt", "lv", "ee"]
+eu_hourly_hours = 3
+eu_catchup_hours = 72
 hourly_hours = 3          # hourly: hours H-2..H
 catchup_hours = 72        # catchup: the last 72 hours
 smhi_catchup_hours = [0]  # catchup: SMHI latest-day per station (~1200 requests) only in these runs (UTC)
@@ -225,6 +246,29 @@ daily = [
   { provider = "dmi", input = "TA", fun = "min", end_hour = 18, out = "TAN", frac = 0.9 },
   # dmi 00to00
   { provider = "dmi", input = "TA", fun = "mean", end_hour = 0, out = "TAM", frac = 0.9 },
+  # Baltic streams (lt, lv, ee; 29 Dec 2026): window files as dmi; Latvia TAX/TAN from the
+  # hourly extremes HATMX/HATMN (TAX_1/TAN_1), Lithuania/Estonia from the hourly TA
+  { provider = "lt", input = "TA", fun = "mean", end_hour = 6, out = "TAMRR", frac = 0.9 },
+  { provider = "lt", input = "TA", fun = "max", end_hour = 6, out = "TAXRR", frac = 0.9 },
+  { provider = "lt", input = "TA", fun = "min", end_hour = 6, out = "TANRR", frac = 0.9 },
+  { provider = "lt", input = "RR_1", fun = "sum", end_hour = 6, out = "RR", frac = 0.9 },
+  { provider = "lt", input = "TA", fun = "max", end_hour = 18, out = "TAX", frac = 0.9 },
+  { provider = "lt", input = "TA", fun = "min", end_hour = 18, out = "TAN", frac = 0.9 },
+  { provider = "lt", input = "TA", fun = "mean", end_hour = 0, out = "TAM", frac = 0.9 },
+  { provider = "lv", input = "TA", fun = "mean", end_hour = 6, out = "TAMRR", frac = 0.9 },
+  { provider = "lv", input = "TAX_1", fun = "max", end_hour = 6, out = "TAXRR", frac = 0.9 },
+  { provider = "lv", input = "TAN_1", fun = "min", end_hour = 6, out = "TANRR", frac = 0.9 },
+  { provider = "lv", input = "RR_1", fun = "sum", end_hour = 6, out = "RR", frac = 0.9 },
+  { provider = "lv", input = "TAX_1", fun = "max", end_hour = 18, out = "TAX", frac = 0.9 },
+  { provider = "lv", input = "TAN_1", fun = "min", end_hour = 18, out = "TAN", frac = 0.9 },
+  { provider = "lv", input = "TA", fun = "mean", end_hour = 0, out = "TAM", frac = 0.9 },
+  { provider = "ee", input = "TA", fun = "mean", end_hour = 6, out = "TAMRR", frac = 0.9 },
+  { provider = "ee", input = "TA", fun = "max", end_hour = 6, out = "TAXRR", frac = 0.9 },
+  { provider = "ee", input = "TA", fun = "min", end_hour = 6, out = "TANRR", frac = 0.9 },
+  { provider = "ee", input = "RR_1", fun = "sum", end_hour = 6, out = "RR", frac = 0.9 },
+  { provider = "ee", input = "TA", fun = "max", end_hour = 18, out = "TAX", frac = 0.9 },
+  { provider = "ee", input = "TA", fun = "min", end_hour = 18, out = "TAN", frac = 0.9 },
+  { provider = "ee", input = "TA", fun = "mean", end_hour = 0, out = "TAM", frac = 0.9 },
 ]
 
 [ecad]
@@ -306,7 +350,7 @@ compare_days = 60
 baseline_days = 30
 # files younger than this are counted again at every run (they may still change)
 recount_hours = 72
-expected_jobs = 112
+expected_jobs = 162     # 112 main + 48 eu_hourly + 2 eu_catchup
 compare_v2 = true
 # maps: local Natural Earth copy (cartopy data_dir; never downloaded by the monitor) and the
 # 2024 fylker (lon/lat, fields fylkesnumm, fylkesnavn, SHAPE_Area in m2); DEM from [dem] file
@@ -314,4 +358,4 @@ naturalearth_dir = "/lustre/storeB/project/metkl/senorge2/geoinfo/naturalearth"
 fylker_shp = "/lustre/storeB/project/metkl/senorge2/geoinfo/kin2100_2024_geoinfo/fylker2024.shp"
 # lower edges of the elevation bands (m); the last band is open
 elevation_bands = [0, 100, 300, 500, 800, 1200]
-providers = ["frost_Norway", "fmi_Finland", "smhi_Sweden", "dmi_Denmark"]
+providers = ["frost_Norway", "fmi_Finland", "smhi_Sweden", "dmi_Denmark", "lt_Lithuania", "lv_Latvia", "ee_Estonia"]

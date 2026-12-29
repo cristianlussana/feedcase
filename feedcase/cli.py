@@ -187,6 +187,24 @@ def cmd_download(args: argparse.Namespace) -> int:
             summary = frost.daily(_date(args.date_from), _date(args.date_to or args.date_from))
         if frost.missing_location:
             print(f"Frost v1 stations without a location (not written): {sorted(frost.missing_location)}")
+    elif args.provider in ("lt", "lv", "ee"):
+        from .cycle import make_dem
+        from .providers.baltic import EE_FIELDS, LT_FIELDS, LV_FIELDS, make_baltic
+        table = {"lt": LT_FIELDS, "lv": LV_FIELDS, "ee": EE_FIELDS}[args.provider]
+        codes = tuple(args.elements or table)
+        bad = [c for c in codes if c not in table]
+        if bad or args.what != "hourly":
+            raise ConfigError(f"{args.provider}: --what hourly, elements {', '.join(table)}")
+        p = make_baltic(args.provider, cfg, http, make_dem(cfg))
+        a, b = _hour(args.date_from), _hour(args.date_to or args.date_from)
+        summary = {}
+        if args.provider == "lt":          # one day at a time (52 requests per day)
+            while a <= b:
+                e = min(b, a.replace(hour=23))
+                summary.update(p.hourly(a, e, codes))
+                a = e + dt.timedelta(hours=1)
+        else:                              # Latvia/Estonia read whole files: one pass
+            summary = p.hourly(a, b, codes)
     elif args.provider == "dmi":
         from .providers.dmi import DAILY as DMI_DAILY, HOURLY as DMI_HOURLY, Dmi
         dmi = Dmi(cfg, http)
@@ -384,7 +402,7 @@ def main(argv: list[str] | None = None) -> int:
 
     d = sub.add_parser("download", help="download Frost v1, FMI or SMHI data (CASE v2 files)")
     d.add_argument("--config", required=True, help="TOML configuration file")
-    d.add_argument("--provider", required=True, choices=("frost", "fmi", "smhi", "dmi"))
+    d.add_argument("--provider", required=True, choices=("frost", "fmi", "smhi", "dmi", "lt", "lv", "ee"))
     d.add_argument("--what", required=True, choices=("hourly", "daily"))
     d.add_argument("--from", dest="date_from",
                    help="FMI: first hour YYYY-MM-DDTHH (hourly) or day (daily); "
@@ -433,7 +451,7 @@ def main(argv: list[str] | None = None) -> int:
     _setup_logging()
     if args.command == "aggregate" and args.date_to is None:
         args.date_to = args.date_from
-    if args.command == "download" and args.provider in ("frost", "fmi", "dmi") and not args.date_from:
+    if args.command == "download" and args.provider in ("frost", "fmi", "dmi", "lt", "lv", "ee") and not args.date_from:
         p.error(f"{args.provider} downloads need --from")
     try:
         return args.func(args)

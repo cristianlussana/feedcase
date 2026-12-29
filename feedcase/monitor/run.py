@@ -79,7 +79,7 @@ def provider_status(prov: str, hourly: pd.DataFrame, jobs: pd.DataFrame, fresh: 
 
 
 def write_index(out: Path, staging: Path, now: dt.datetime, status: list[dict],
-                sections: list[tuple[str, list[str]]], alerts: list[str]) -> Path:
+                sections: list[tuple[str, list[str]]], alerts: list[str], pws_status: dict | None = None) -> Path:
     colors = {"ok": "#0aac23", "warning": "#fbb315", "critical": "#dc3c3d"}
     icons = {"ok": "&#10003;", "warning": "!", "critical": "&#10007;"}
     rows = "".join(
@@ -87,9 +87,20 @@ def write_index(out: Path, staging: Path, now: dt.datetime, status: list[dict],
         f" <b>{html.escape(s['provider'])}</b></td><td>{s['level']}</td>"
         f"<td>{'<br>'.join(html.escape(x) for x in s['reasons']) or '&ndash;'}</td>"
         f"<td>{'<br>'.join(html.escape(x) for x in s['lines'])}</td></tr>" for s in status)
-    nav = " · ".join(f"<a href='#{t.split()[0].lower()}'>{html.escape(t)}</a>" for t, _ in sections)
+    nav = " &middot; ".join(f"<a href='#{t.split()[0].lower()}'>{html.escape(t)}</a>" for t, _ in sections)
+    def status_table(items):
+        return "<table><tr><th>stream</th><th>level</th><th>why</th><th>facts</th></tr>" + "".join(
+            f"<tr><td><span class='dot' style='background:{colors[x['level']]}'>{icons[x['level']]}</span>"
+            f" <b>{html.escape(x['provider'])}</b></td><td>{x['level']}</td>"
+            f"<td>{'<br>'.join(html.escape(r) for r in x['reasons']) or '&ndash;'}</td>"
+            f"<td>{'<br>'.join(html.escape(r) for r in x['lines'])}</td></tr>" for x in items) + "</table>"
+    pre = {"PWS (private weather stations)": (
+        "<p class='sub'>Private weather stations (Netatmo, SVV, Bergen, Luftambulanse, Holfuy, Cordulus) "
+        "from the MET Nordic station files; shown apart from the other streams.</p>"
+        + (status_table([pws_status]) if pws_status else ""))}
     body = "".join(
-        f"<h2 id='{t.split()[0].lower()}'>{html.escape(t)}</h2><div class='{'maps' if t == 'Maps' else ''}'>"
+        f"<h2 id='{t.split()[0].lower()}'>{html.escape(t)}</h2>{pre.get(t, '')}"
+        f"<div class='{'maps' if t in ('Maps', 'PWS (private weather stations)') else ''}'>"
         + "".join(f"<a href='{n}'><img src='{n}' alt='{html.escape(n)}' loading='lazy'></a>" for n in imgs)
         + "</div>"
         for t, imgs in sections)
@@ -107,7 +118,7 @@ font-weight:bold;line-height:20px}} img{{max-width:100%;display:block;margin:12p
 .maps a{{display:inline-block;width:49%;vertical-align:top}} .maps img{{width:100%}} pre{{background:#fff;padding:8px}}
 </style></head><body>
 <h1>CASE v3 monitor</h1>
-<div class="sub">feedcase · updated {now:%Y-%m-%d %H:%M} UTC · page reloads every 15 min · {nav}</div>
+<div class="sub">feedcase &middot; updated {now:%Y-%m-%d %H:%M} UTC &middot; page reloads every 15 min &middot; {nav}</div>
 <h2 id="status">Status</h2>
 <table><tr><th>provider</th><th>level</th><th>why</th><th>facts</th></tr>{rows}</table>
 {al}{body}
@@ -168,7 +179,8 @@ def run_monitor(cfg: Config, now: dt.datetime | None = None) -> list[Path]:
     written += v2
 
     # D, E
-    ops = [plots.jobs_figure(jobs, s.expected_jobs, st, out, "jobs.png"),
+    ops = [plots.jobs_figure(jobs[jobs["provider"] != "pws"] if len(jobs) else jobs, s.expected_jobs,
+                             st, out, "jobs.png"),
            plots.freshness_figure(fresh, "TA", st, out, "freshness_TA.png"),
            plots.freshness_figure(fresh, "RR_1", st, out, "freshness_RR_1.png")]
     written += ops
@@ -259,6 +271,16 @@ def run_monitor(cfg: Config, now: dt.datetime | None = None) -> list[Path]:
             f"TA stations per 1000 km² ({T:%d %b %H} UTC, CASE v3)", st, out, "map_fylke_TA.png"))
     written += maps + extra
 
+    # PWS: separate section, own figures (never mixed with the other streams)
+    from . import pws as pwsmon
+    try:
+        pws_written, pws_status = pwsmon.figures(cfg, s, geo, hyps, bands, now, jobs)
+    except Exception as exc:                     # the PWS section must not stop the page
+        log.exception("monitor: PWS section failed: %s", exc)
+        pws_written, pws_status = [], {"provider": "pws", "level": "critical",
+                                       "reasons": [f"monitor PWS section failed: {exc}"], "lines": []}
+    written += pws_written
+
     def names(ps):
         return [p.name for p in ps]
     sections = [("Overview", ["status.png"]),
@@ -267,7 +289,9 @@ def run_monitor(cfg: Config, now: dt.datetime | None = None) -> list[Path]:
                 ("Jobs and freshness", names(ops)),
                 ("Elevation and fylker", names(extra)),
                 ("Maps", names(maps))]
-    written.append(write_index(out, st, now, status, sections, alerts))
+    if pws_status:
+        sections.append(("PWS (private weather stations)", names(pws_written)))
+    written.append(write_index(out, st, now, status, sections, alerts, pws_status))
     return written
 
 

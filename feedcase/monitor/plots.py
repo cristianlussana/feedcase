@@ -277,7 +277,7 @@ def map_coverage(v3: pd.DataFrame, v2: pd.DataFrame | None, title: str, geo, sta
 
 
 def map_values(df: pd.DataFrame, title: str, unit: str, geo, staging: Path, out: Path, name: str,
-               cmap="RdBu_r", vmin=None, vmax=None, center=None) -> Path:
+               cmap="RdBu_r", vmin=None, vmax=None, center=None, size: float = 18) -> Path:
     style()
     fig, ax = _map_fig(geo, title)
     d = df[df["value"].notna()]
@@ -291,8 +291,8 @@ def map_values(df: pd.DataFrame, title: str, unit: str, geo, staging: Path, out:
         vmin, vmax = center - r, center + r
     order = np.argsort(v.to_numpy())
     sc = ax.scatter(d["lon"].to_numpy()[order], d["lat"].to_numpy()[order], c=v.to_numpy()[order],
-                    s=18, cmap=cmap, vmin=vmin, vmax=vmax, edgecolor="#555555", linewidth=0.25,
-                    zorder=3, transform=_pc())
+                    s=size, cmap=cmap, vmin=vmin, vmax=vmax, edgecolor="#555555" if size > 6 else "none",
+                    linewidth=0.25, zorder=3, transform=_pc(), rasterized=True)
     if len(na):
         ax.scatter(na["lon"], na["lat"], s=12, facecolor="none", edgecolor=INK2, linewidth=0.7,
                    label=f"NA ({len(na)})", zorder=3, transform=_pc())
@@ -418,6 +418,87 @@ def fylke_figure(panels: list[tuple[str, pd.DataFrame, pd.DataFrame | None]], fy
     axes[0].invert_yaxis()
     fig.suptitle(title, x=0.01, ha="left", fontweight="bold")
     fig.tight_layout(rect=(0, 0, 1, 0.95))
+    return save(fig, staging, out, name)
+
+
+# ------------------------------------------------------------------ PWS (separate section)
+PRID_COLOR = {"3": "#9aa5b1", "5": SERIES[1], "6": SERIES[2], "8": SERIES[4], "9": SERIES[0],
+              "10": SERIES[3]}
+
+
+def _int_ticks(ax) -> None:
+    from matplotlib.ticker import FuncFormatter, NullFormatter
+    ax.yaxis.set_major_formatter(FuncFormatter(lambda v, _: f"{v:,.0f}"))
+    ax.yaxis.set_minor_formatter(NullFormatter())
+
+
+def pws_daily_figure(daily: pd.DataFrame, names: dict, staging: Path, out: Path, name: str) -> Path:
+    """Stations per PWS daily file: all elements (left), per provider for TAM and RR (log)."""
+    style()
+    fig, axes = plt.subplots(1, 3, figsize=(15, 4.2))
+    if daily.empty:
+        for ax in axes:
+            _empty(ax)
+        return save(fig, staging, out, name)
+    ax = axes[0]
+    for i, el in enumerate(["TAM_00to00", "TAMRR_06to06", "TAX_18to18", "RR_06to06"]):
+        d = daily[(daily["element"] == el) & (daily["prid"] == "all")].sort_values("date")
+        if len(d):
+            ax.plot(d["date"], d["n"], marker="o", ms=3, color=SERIES[i], label=el)
+    ax.set_ylim(bottom=0); ax.set_title("stations per daily file"); ax.legend(loc="lower left", fontsize=8)
+    _time_axis(ax, 60)
+    for ax, el in zip(axes[1:], ["TAM_00to00", "RR_06to06"]):
+        d = daily[(daily["element"] == el) & (daily["prid"] != "all")]
+        for p, g in sorted(d.groupby("prid"), key=lambda x: int(x[0])):
+            g = g.sort_values("date")
+            ax.plot(g["date"], g["n"], marker="o", ms=3, color=PRID_COLOR.get(p, INK2),
+                    label=f"{names.get(p, p)} ({p})")
+        ax.set_yscale("log"); ax.set_title(f"{el} per provider (log)")
+        _int_ticks(ax)
+        ax.legend(loc="lower left", fontsize=8)
+        _time_axis(ax, 60)
+    fig.suptitle("PWS daily files", x=0.01, ha="left", fontweight="bold")
+    fig.tight_layout(rect=(0, 0, 1, 0.94))
+    return save(fig, staging, out, name)
+
+
+def pws_history_figure(monthly: pd.DataFrame, names: dict, staging: Path, out: Path, name: str) -> Path:
+    """Stations per monthly PWS file since the start, per provider (log)."""
+    style()
+    fig, axes = plt.subplots(1, 2, figsize=(15, 4.2), sharey=True)
+    for ax, el in zip(axes, ["TAM_00to00", "RR_06to06"]):
+        d = monthly[(monthly["element"] == el)].copy() if len(monthly) else monthly
+        if d is None or d.empty:
+            ax.set_title(el); _empty(ax); continue
+        d["t"] = pd.to_datetime(d["month"].astype(str), format="%Y%m")
+        for p, g in sorted(d.groupby("prid"), key=lambda x: (x[0] != "all", int(x[0]) if x[0] != "all" else 0)):
+            g = g.sort_values("t")
+            ax.plot(g["t"], g["n"], marker="o", ms=2.5, lw=1.4,
+                    color=INK if p == "all" else PRID_COLOR.get(p, INK2),
+                    label="all" if p == "all" else f"{names.get(p, p)} ({p})")
+        ax.set_yscale("log"); ax.set_title(f"{el}: stations per monthly file")
+        _int_ticks(ax)
+        ax.legend(loc="upper left", fontsize=8)
+        ax.xaxis.set_major_locator(mdates.YearLocator(2)); ax.xaxis.set_major_formatter(mdates.DateFormatter("%Y"))
+    fig.suptitle("PWS history (monthly files)", x=0.01, ha="left", fontweight="bold")
+    fig.tight_layout(rect=(0, 0, 1, 0.94))
+    return save(fig, staging, out, name)
+
+
+def pws_map_prid(df: pd.DataFrame, names: dict, geo, title: str, staging: Path, out: Path, name: str) -> Path:
+    """PWS stations by provider; Netatmo small and grey underneath, the others on top."""
+    style()
+    fig, ax = _map_fig(geo, title)
+    if df.empty:
+        _empty(ax)
+        return save(fig, staging, out, name)
+    for p in sorted(df["prid"].unique(), key=lambda x: (x != "3", int(x))):
+        d = df[df["prid"] == p]
+        big = p != "3"
+        ax.scatter(d["lon"], d["lat"], s=14 if big else 1.5, color=PRID_COLOR.get(p, INK2),
+                   edgecolor="white" if big else "none", linewidth=0.3, zorder=4 if big else 2,
+                   label=f"{names.get(p, p)} ({len(d)})", transform=_pc(), rasterized=True)
+    leg = ax.legend(loc="lower right", frameon=True, framealpha=0.9, markerscale=2)
     return save(fig, staging, out, name)
 
 

@@ -36,3 +36,14 @@ run, older ones only once. Delete the folder to rebuild everything (first run ta
   TA values, daily RR values (DMI: 06to06), share of hours with a value in 7 days for TA and RR_1.
 
 Settings: `[monitor]` in the config (windows, baseline days, expected jobs, providers).
+
+## PWS section (separate)
+PWS (`pws_Nordic`) is never mixed into the figures above (status, heatmaps, jobs and maps show
+Frost/FMI/SMHI/DMI only; pws job steps are left out of `jobs.png`). Its own section at the end of
+the page has a status line (critical: no ok pws step for 15 h or newest TAM_00to00 older than 2
+days; warning: TAM < 80 % of the 30-day median or a failed pws step in 24 h) and the figures
+`pws_daily.png` (stations per daily file, 60 days, per provider on a log scale), `pws_history.png`
+(per monthly file since 2012), `pws_map_prid.png`, `pws_map_TAM.png`, `pws_map_RR.png` (newest
+complete day), `pws_elevation.png`, `pws_fylker.png`, `pws_map_fylke.png`. Tables:
+`pws_day_YYYYMM.csv` (date;element;prid;n; last `pws_recount_days` = 8 days recounted) and
+`pws_month.csv` (from the monthly files). The page is pure ASCII (`&middot;`).

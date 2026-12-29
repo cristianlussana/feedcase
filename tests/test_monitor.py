@@ -160,15 +160,32 @@ def test_full_run_draws_everything(cfg, tmp_path):
     cmpdir.mkdir(parents=True)
     (cmpdir / "compare_20261218.txt").write_text(
         "frost    hour01 TA 24 16000 200 8000 150 5.300 116  5/30/0/190  0\n")
+    # PWS daily and monthly files (separate section)
+    for k in range(1, 6):
+        d = dt.date(2026, 12, 20) - dt.timedelta(days=k)
+        for el in ("TAM_00to00", "RR_06to06", "TAX_18to18"):
+            p = Path(cfg.folder("day", d)) / f"pws_Nordic_{el}_{d:%Y%m%d}.txt"
+            write_station_file(p, [Row.from_values(f"PWS{i}:{3 if i < 8 else 10}", 10 + i * 0.1, 61, 100 * i, 1.5)
+                                   for i in range(10)])
+    mp = Path(cfg.paths["root"]) / "raw/month/2026/pws_Nordic_TAM_00to00_202611.txt"
+    write_station_file(mp, [Row.from_values("PWS1:3", 10, 61, 5, 1.0), Row.from_values("PWS2:9", 11, 62, 5, 1.0)])
+    (log / "summary_202612.txt").write_text((log / "summary_202612.txt").read_text()
+        + "2026-12-20T07:25:00 2026-12-20T07:26:00 daily rc=0 "
+          "pws[daily 2026-12-18..2026-12-20]=ok/req0/retry0/files21/lines900/60s\n")
     written = run_monitor(cfg, NOW)
     out = Path(cfg.sections["monitor"]["out_dir"])
     names = {p.name for p in written}
     for n in ("index.html", "status.png", "heat_hourly_frost.png", "heat_daily_dmi.png",
               "v2v3_hourly.png", "compare_history.png", "jobs.png", "freshness_TA.png",
               "map_coverage_TA.png", "map_values_RR.png", "map_avail_RR_1.png",
-              "elevation_norway.png", "elevation_all.png", "fylker.png", "map_fylke_TA.png"):
+              "elevation_norway.png", "elevation_all.png", "fylker.png", "map_fylke_TA.png",
+              "pws_daily.png", "pws_history.png", "pws_map_prid.png", "pws_map_TAM.png", "pws_map_RR.png",
+              "pws_elevation.png", "pws_fylker.png", "pws_map_fylke.png"):
         assert n in names and (out / n).stat().st_size > 0
     page = (out / "index.html").read_text()
     assert "heat_hourly_smhi.png" in page and "CASE v3 monitor" in page
+    assert "PWS (private weather stations)" in page and "heat_hourly_pws" not in page
+    assert all(ord(ch) < 128 for ch in page)
+    assert (Path(cfg.paths["root"]) / "monitor/pws_day_202612.csv").is_file()
     assert not list(Path(cfg.sections["monitor"]["staging_dir"]).glob("*.part*"))
     run_monitor(cfg, NOW + dt.timedelta(hours=2))   # second run on the stored tables

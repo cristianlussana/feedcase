@@ -43,7 +43,8 @@ WATCH = {"frost": ("TA", "UU", "PR", "FF", "DD", "RR_1"),
 EU_WATCH = {"lt": ("TA", "UU", "RR_1"),
             "lv": ("TA", "UU", "PR", "FF", "DD", "RR_1"),
             "ee": ("TA", "RR_1"),
-            "dwd": ("TA", "UU", "FF", "RR_1")}
+            "dwd": ("TA", "UU", "FF", "RR_1"),
+            "ukmo": ("TA", "UU", "FF", "RR_1")}
 BALTIC = ("lt", "lv", "ee")
 # Italy (ItaliaMeteo) has its own cycles it_hourly / it_catchup and lock group "it" (decided 29 Dec 2026)
 IT_WATCH = {"italiameteo": ("TA", "RR_1")}
@@ -109,11 +110,14 @@ def make_fmi(cfg: Config, http: Http):
 
 # ----------------------------------------------------------------- aggregation
 def make_dem(cfg: Config):
-    demfile = cfg.get("dem", "file")
-    if demfile and Path(demfile).exists():
-        from .dem import Dem
-        return Dem(demfile, float(cfg.get("dem", "max_km", 2.0)))
-    return None
+    """The MEPS DEM; outside its domain the global one ([dem] file_global), if there."""
+    from .dem import Dem, DemChain, DemLatLon
+    km = float(cfg.get("dem", "max_km", 2.0))
+    dems = [cls(f, km) for cls, f in ((Dem, cfg.get("dem", "file")), (DemLatLon, cfg.get("dem", "file_global")))
+            if f and Path(f).exists()]
+    if not dems:
+        return None
+    return dems[0] if len(dems) == 1 else DemChain(*dems)
 
 
 def make_pws(cfg: Config):
@@ -171,6 +175,9 @@ class Cycle:
         if name == "dwd":
             from .providers.dwd import Dwd
             return Dwd(self.cfg, http)
+        if name == "ukmo":
+            from .providers.ukmo import make_ukmo
+            return make_ukmo(self.cfg, http, make_dem(self.cfg))
         if name == "italiameteo":
             from .providers.italiameteo import ItaliaMeteo
             return ItaliaMeteo(self.cfg, http, make_dem(self.cfg))
@@ -265,6 +272,8 @@ class Cycle:
             a2 = a
             if name == "lv":     # the operational file holds 48 h; the archive only by hand
                 a2 = max(a, self.H - dt.timedelta(hours=int(self.cfg.get("lv", "oper_hours", 47)) - 1))
+            if name == "ukmo":   # the value of H:00 is in a file that comes at about H+2 h
+                a2 = min(a, self.H - dt.timedelta(hours=int(self.opt("ukmo_hourly_hours", 5)) - 1))
             out[name] = self.step(name, f"hourly {a2:%Y-%m-%dT%H}..{b:%Y-%m-%dT%H}",
                                   lambda p, a2=a2: p.hourly(a2, b))
         for prov, summary in out.items():
@@ -281,9 +290,24 @@ class Cycle:
         self.alerts(out, watch=EU_WATCH, state_name="eu_hourly_counts.json")
 
     def run_eu_catchup(self):
-        self._eu(int(self.opt("eu_catchup_hours", 72)))
-        if "dwd" in self.cfg.providers and "dwd" in self.opt("eu_providers", list(BALTIC)):
+        provs = [p for p in self.opt("eu_providers", list(BALTIC)) if p in self.cfg.providers]
+        self._eu(int(self.opt("eu_catchup_hours", 72)), [p for p in provs if p != "ukmo"])
+        if "dwd" in provs:
             self._dwd_catchup()
+        if "ukmo" in provs:
+            self._ukmo_catchup()
+
+    def _ukmo_catchup(self):
+        """Met Office: station-hours of the files uploaded in the last 72 h (some come days late, so by
+        upload time, not by observation time), then PR and FG from the DataHub API (~120 calls)."""
+        since = self.now - dt.timedelta(hours=int(self.opt("eu_catchup_hours", 72)))
+        out = self.step("ukmo", f"catchup uploaded since {since:%Y-%m-%dT%H}", lambda p: p.late(since))
+        self.step("ukmo", "api PR FG", lambda p: p.api(self.now))
+        try:
+            aggregate_hours(self.cfg, "ukmo", {self._hour_of(path) for path in out} - {None})
+        except Exception as exc:
+            log.exception("%s ukmo aggregation failed: %s", self.name, exc)
+            self.results.append(("ukmo", "aggregation", "FAIL", 0, 0, 0, 0, 0))
 
     def _dwd_catchup(self):
         """DWD: hourly `recent` (PR at sea level, and hours the live runs missed) and the official daily

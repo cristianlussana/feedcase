@@ -34,8 +34,9 @@ CMP_SERIES = [("frost", "hour01", "TA"), ("frost", "hour01", "UU"), ("frost", "h
 
 
 def provider_status(prov: str, hourly: pd.DataFrame, jobs: pd.DataFrame, fresh: pd.DataFrame,
-                    alerts: list[str], now: dt.datetime, element: str = "TA") -> dict:
-    """Traffic light of one provider: ok / warning / critical, with the reasons."""
+                    alerts: list[str], now: dt.datetime, element: str = "TA", extra_lag: float = 0.0) -> dict:
+    """Traffic light of one provider: ok / warning / critical, with the reasons. extra_lag: hours
+    added to the freshness limits (a source that is slow by nature)."""
     crit, warn, lines = [], [], []
     stamp = pd.Timestamp(now)
     f = fresh[(fresh["provider"] == prov) & (fresh["element"] == element)]
@@ -44,9 +45,9 @@ def provider_status(prov: str, hourly: pd.DataFrame, jobs: pd.DataFrame, fresh: 
     else:
         lag = float(f.sort_values("run")["lag_h"].iloc[-1])
         lines.append(f"newest {element}: {lag:.1f} h old")
-        if lag > 6:
+        if lag > 6 + extra_lag:
             crit.append(f"newest {element} file {lag:.1f} h old")
-        elif lag > 3:
+        elif lag > 3 + extra_lag:
             warn.append(f"newest {element} file {lag:.1f} h old")
     t = (stamp - pd.Timedelta(hours=3)).floor("h")
     h = hourly[(hourly["provider"] == prov) & (hourly["element"] == element) & (hourly["time"] == t)]

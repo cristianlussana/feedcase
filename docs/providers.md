@@ -207,3 +207,33 @@ Runs in the eu cycles (`[cycle] eu_providers`).
 - Station id `DWD<5-digit id>`, lon/lat/z from the `*Beschreibung_Stationen.txt` of each folder.
 - History: `feedcase download --provider dwd --what hourly|daily --dwd-period historical --from … --to …`
   (one pass per year; zips kept in `case_real_v3/run/dwd_cache`, so each is downloaded once).
+
+## UK: Met Office (`ukmo`, 30 Dec 2026)
+
+Prefix `ukmo_UK`, data under `case_real_v3/eu/uk`, Europe section of the monitor, eu cycles. Live data only;
+the history (MIDAS Open) and the rain gauges of the Environment Agency and SEPA come separately.
+
+- **AWS bucket** `met-office-land-observations-data` (1-minute data, no account, licence CC BY-SA 4.0): one
+  `|`-separated file per station and hour, uploaded about one hour after the hour, sometimes days later, kept
+  ~7 days. Hour H: TA, UU = the minute H:00; FF, DD = the 10 minutes ending at H:00 (knots → m/s, vector mean
+  direction); RR_1 = sum, TAX_1/TAN_1 = max/min of the 60 minutes ending at H:00. At least 9 of 10 and 54 of 60
+  minutes. The value of H:00 arrives at about H+2 h.
+- **DataHub Land Observations API** (free key in `[ukmo] credentials`, `apikey = "..."`, 360 calls per day): PR
+  (mean sea level, whole hPa) and FG, which the bucket lacks. ~120 stations, one call each, last 48 h, twice a day.
+  Its time labels are not the true times: the value labelled H was measured at H−10 min or, at about 40 % of the
+  stations, at H+40 min (checked 29–30 Dec 2026 with the temperatures of the bucket). The offset of each station is
+  found in every round by matching the temperatures of the last 12 h; the value goes to the nearest hour (so PR and
+  FG are 10 or 20 minutes before the hour). No clear offset: the station is left out of that round.
+- Met Office checks: relative humidity above 100 % (up to 100.7) → 100; "dew point above temperature" and "missing
+  previous data" do not reject a value; range, step, spike and persistence checks do.
+- `eu_hourly`: hours H−4..H (~1300 small files); `eu_catchup`: all files uploaded in the last 72 h (by upload time, so
+  late files are not lost), then PR and FG. By hand: `feedcase ukmo hourly --from … --to …`,
+  `feedcase ukmo late --hours 160` (after a long stop; at most ~7 days), `feedcase ukmo api`.
+- Daily: window files from the hourly files (`[aggregate]`, TAX/TAN from TA as Germany). No window-free files: the UK
+  climatological day is 09→09 UTC.
+- Stations: `feedcase/data/ukmo_stations.csv` (name in the bucket, id, MIDAS number, position, height, API geohash).
+  Id `UKMO<MIDAS src_id>`, the same for the later MIDAS history; `UKMO<src_id>b` second sensors at the same place;
+  `UKMO<name>` where MIDAS Open has no number. **Never change an id.** Heights missing in the table come from the DEM
+  (`[dem] file_global`, 1 km: rough on peaks and coasts). A new station gets `UKMO<name>` and a WARNING in the log.
+- `[dem] file_global` (GMTED2010, 30 arc-seconds, global) is used outside the MEPS grid by all European streams that
+  take heights from the DEM.

@@ -71,3 +71,43 @@ class Dem:
 
     def close(self) -> None:
         self.ds.close()
+
+
+class DemLatLon:
+    """Elevation from a regular lat/lon grid: GMTED2010 mean, 30 arc-seconds, global
+    (GMTED2010_mean_30arcsec.nc4, variable `surface_altitude`, https://zenodo.org/records/14537811).
+    The same source data as the MEPS grid above; for stations outside the MEPS domain."""
+
+    def __init__(self, path: str, max_km: float = 2.0):
+        self.path, self.max_km = path, max_km
+        self.ds = netCDF4.Dataset(path)
+        self.z = next(v for v in self.ds.variables.values()
+                      if getattr(v, "standard_name", "") == "surface_altitude")
+        self.lat = np.asarray(self.ds["lat"][:], dtype=float)
+        self.lon = np.asarray(self.ds["lon"][:], dtype=float)
+
+    @lru_cache(maxsize=4096)
+    def elevation(self, lat: float, lon: float) -> float | None:
+        j = int(np.argmin(np.abs(self.lat - lat)))
+        i = int(np.argmin(np.abs((self.lon - lon + 180.0) % 360.0 - 180.0)))
+        if great_circle_km(lat, lon, float(self.lat[j]), float(self.lon[i])) > self.max_km:
+            return None
+        z = self.z[j, i]
+        return None if np.ma.is_masked(z) else float(z)
+
+    def close(self) -> None:
+        self.ds.close()
+
+
+class DemChain:
+    """The first DEM that covers the station."""
+
+    def __init__(self, *dems):
+        self.dems = dems
+
+    def elevation(self, lat: float, lon: float) -> float | None:
+        for d in self.dems:
+            z = d.elevation(lat, lon)
+            if z is not None:
+                return z
+        return None

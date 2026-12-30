@@ -62,6 +62,15 @@ class Fake:
         self.calls.append((self.name, "hourly_products", period))
         return {}
 
+    def late(self, since):
+        self.calls.append((self.name, "late", since))
+        return self.hourly(since.replace(minute=0), since.replace(minute=0))
+
+    def api(self, now):
+        self.calls.append((self.name, "api", now))
+        self._maybe_fail()
+        return {}
+
     def latest_hour(self):
         self.calls.append((self.name, "latest-hour"))
         return {}
@@ -72,7 +81,7 @@ class Fake:
 
 
 def factories(calls, failing=(), stations=1):
-    return {n: (lambda cfg, n=n: Fake(cfg, n, calls, n in failing, stations)) for n in ("frost", "fmi", "smhi", "dmi", "lt", "lv", "ee", "italiameteo", "dwd")}
+    return {n: (lambda cfg, n=n: Fake(cfg, n, calls, n in failing, stations)) for n in ("frost", "fmi", "smhi", "dmi", "lt", "lv", "ee", "italiameteo", "dwd", "ukmo")}
 
 
 def test_days_touched():
@@ -208,12 +217,20 @@ def test_eu_cycles_apart(cfg):
     assert not {"lt", "lv", "ee"} & {c[0] for c in calls}
     calls.clear()
     Cycle(cfg, "eu_hourly", NOW, factories(calls)).run()
-    assert [c[0] for c in calls] == ["lt", "lv", "ee", "dwd"]
+    assert [c[0] for c in calls] == ["lt", "lv", "ee", "dwd", "ukmo"]
+    ukmo = calls[-1]
+    assert (ukmo[3] - ukmo[2]) == dt.timedelta(hours=4) and ukmo[3] == calls[0][3]      # H-4..H
     assert LOCK_GROUP["eu_hourly"] == LOCK_GROUP["eu_catchup"] == "eu"
     assert "italiameteo" not in {c[0] for c in calls}
     calls.clear()
     Cycle(cfg, "eu_catchup", NOW, factories(calls)).run()
     assert ("dwd", "hourly_products", "recent") in calls and any(c[:2] == ("dwd", "daily") for c in calls)
+    uk = [c for c in calls if c[0] == "ukmo"]
+    assert [c[1] for c in uk[:3:2]] == ["late", "api"] and uk[0][2] == NOW - dt.timedelta(hours=72)
+    calls.clear()
+    c = Cycle(cfg, "eu_catchup", NOW, factories(calls, failing=("ukmo",)))
+    assert c.run() == 1 and [r[2] for r in c.results if r[0] == "ukmo"] == ["FAIL", "FAIL"]
+    assert all(r[2] == "ok" for r in c.results if r[0] != "ukmo")
     calls.clear()
     Cycle(cfg, "it_hourly", NOW, factories(calls)).run()
     assert [c[0] for c in calls] == ["italiameteo"]

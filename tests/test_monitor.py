@@ -239,3 +239,15 @@ def test_density_table(tmp_path):
     assert n == {"italy": 4, "norway": 1, "sweden": 1}     # A and B are the same place
     assert set(t["group"]) == {"europe", "nordic"} and (t["density"] > 0).all()
     assert shapes["norway"].bounds[3] <= 71.5
+
+
+def test_status_extra_lag():
+    """A stream whose source is slow (Met Office, files ~2 h late) is not a warning for that alone."""
+    from feedcase.monitor.run import provider_status
+    now = dt.datetime(2026, 12, 30, 12, 12)
+    fresh = pd.DataFrame({"provider": ["ukmo"], "element": ["TA"], "run": [now], "lag_h": [3.9]})
+    hourly = pd.DataFrame(columns=["provider", "element", "time", "n_v3", "baseline", "ratio"])
+    assert provider_status("ukmo", hourly, pd.DataFrame(), fresh, [], now)["level"] == "warning"
+    assert provider_status("ukmo", hourly, pd.DataFrame(), fresh, [], now, extra_lag=2)["level"] == "ok"
+    fresh["lag_h"] = 8.5
+    assert provider_status("ukmo", hourly, pd.DataFrame(), fresh, [], now, extra_lag=2)["level"] == "critical"

@@ -41,7 +41,8 @@ def figures(cfg, s, geo, now: dt.datetime, jobs: pd.DataFrame, provider_status) 
     daily = add_ratio(update_daily_counts(cfg, e, now), ["provider", "element", "window"], hour_of_day=False)
     fresh = update_freshness(cfg, e, hourly, now)
     ejobs = jobs[jobs["provider"].isin(list(provs))] if len(jobs) else jobs
-    status = [provider_status(p, hourly, ejobs, fresh, [], now) for p in provs]
+    extra = cfg.get("monitor", "eu_extra_lag_h", {}) or {}
+    status = [provider_status(p, hourly, ejobs, fresh, [], now, extra_lag=float(extra.get(p, 0))) for p in provs]
     written = []
     hstart = pd.Timestamp(now - dt.timedelta(days=e.hourly_window_days))
     dstart = pd.Timestamp(now.date() - dt.timedelta(days=e.daily_window_days))

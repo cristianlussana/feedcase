@@ -391,6 +391,32 @@ def cmd_eu_move(args: argparse.Namespace) -> int:
     return 0
 
 
+def cmd_ukmo(args: argparse.Namespace) -> int:
+    """Met Office live stream: hourly (bucket), late (files uploaded lately) or api (PR, FG)."""
+    from .cycle import make_dem
+    from .http import Http
+    from .providers.ukmo import make_ukmo
+    cfg = load_config(args.config)
+    cfg.override_paths(args.path or [])
+    cfg.setup_tmp()
+    http = Http.from_config(cfg)
+    p = make_ukmo(cfg, http, make_dem(cfg))
+    now = dt.datetime.now(dt.timezone.utc).replace(tzinfo=None)
+    if args.mode == "hourly":
+        if not args.date_from:
+            raise ConfigError("ukmo hourly: give --from (and --to)")
+        summary = p.hourly(_hour(args.date_from), _hour(args.date_to or args.date_from))
+    elif args.mode == "late":
+        summary = p.late(now - dt.timedelta(hours=args.hours))
+    else:
+        summary = p.api(now)
+    _print_summary(summary)
+    api = p.api_http.requests if p.api_http is not None else 0
+    print(f"requests: {http.requests} (bucket), {api} (API); stations not in the table: {' '.join(sorted(p.unknown)) or 'none'}; "
+          f"API stations without a certain time offset: {' '.join(p.no_offset) or 'none'}")
+    return 0
+
+
 def cmd_monitor(args: argparse.Namespace) -> int:
     """Monitor tables, figures and index.html (see feedcase/monitor)."""
     from .monitor.run import run_monitor
@@ -486,6 +512,16 @@ def main(argv: list[str] | None = None) -> int:
     d.add_argument("--path", action="append", metavar="KEY=PATTERN",
                    help="override a configured path (repeatable)")
     d.set_defaults(func=cmd_download)
+
+    uk = sub.add_parser("ukmo", help="Met Office live stream: hourly, late (files uploaded lately) or api (PR, FG)")
+    uk.add_argument("mode", choices=("hourly", "late", "api"))
+    uk.add_argument("--config", required=True, help="TOML configuration file")
+    uk.add_argument("--from", dest="date_from", help="hourly: first hour YYYY-MM-DDTHH")
+    uk.add_argument("--to", dest="date_to", help="hourly: last hour (default: --from)")
+    uk.add_argument("--hours", type=float, default=13, help="late: files uploaded in the last HOURS (default 13)")
+    uk.add_argument("--path", action="append", metavar="KEY=PATTERN",
+                    help="override a configured path (repeatable)")
+    uk.set_defaults(func=cmd_ukmo)
 
     cp = sub.add_parser("compare", help="compare CASE v2 and CASE v3 files of some days")
     cp.add_argument("--config", required=True, help="TOML configuration file")

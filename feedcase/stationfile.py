@@ -111,7 +111,8 @@ def write_station_file(path: str | os.PathLike, rows: Iterable[Row]) -> bool:
     with open(part, "w", encoding="utf-8", newline="\n") as f:
         f.write(text)
         f.flush()
-        os.fsync(f.fileno())
+        if not os.environ.get("FEEDCASE_TEST_NO_FSYNC"):   # set only by the tests (tests/conftest.py)
+            os.fsync(f.fileno())
     os.replace(part, path)
     return True
 

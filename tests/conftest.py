@@ -27,3 +27,24 @@ def pytest_configure(config):
     Path(base).parent.mkdir(parents=True, exist_ok=True)
     os.environ["TMPDIR"] = str(Path(base).parent)
     tempfile.tempdir = str(Path(base).parent)
+    # the tests check file contents, not crash safety: no fsync (each costs much time on Lustre)
+    os.environ["FEEDCASE_TEST_NO_FSYNC"] = "1"
+
+
+PRODUCTION_V2 = "/lustre/storeB/project/metkl/senorge2/case/case_real_v2"
+
+
+@pytest.fixture(autouse=True)
+def _no_real_case_v2(monkeypatch, tmp_path):
+    """Never read the real CASE v2 tree in a test (on PPI it exists, and scanning it made the cycle
+    tests slow and dependent on real data): [compare] v2_root at its production value -> an empty
+    folder of the test. Tests that need CASE v2 files set their own v2_root."""
+    from feedcase.config import Config
+    orig = Config.get
+
+    def get(self, section, key, default=None):
+        v = orig(self, section, key, default)
+        if section == "compare" and key == "v2_root" and str(v).rstrip("/") == PRODUCTION_V2:
+            return str(tmp_path / "no_case_v2")
+        return v
+    monkeypatch.setattr(Config, "get", get)

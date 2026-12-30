@@ -209,8 +209,10 @@ def test_dailylate_runs_compare(cfg):
     assert (out / "compare_20261210.txt").exists() and (out / "compare_20261205.txt").exists()
 
 
-def test_eu_cycles_apart(cfg):
-    """Baltic streams run only in the eu cycles (own lock group), never in the main ones."""
+def test_eu_cycles_apart(cfg, monkeypatch):
+    """Baltic streams run only in the eu cycles (own lock group), never in the main ones.
+    Minimal on purpose (eu streams, 30 Dec 2026): which providers each cycle calls, no aggregation."""
+    monkeypatch.setattr("feedcase.cycle.aggregate_hours", lambda *a, **k: 0)
     from feedcase.cycle import LOCK_GROUP
     calls = []
     Cycle(cfg, "hourly", NOW, factories(calls)).run()
@@ -237,9 +239,10 @@ def test_eu_cycles_apart(cfg):
     assert LOCK_GROUP["it_hourly"] == LOCK_GROUP["it_catchup"] == "it"
 
 
-def test_uk_rain_gauges(cfg):
+def test_uk_rain_gauges(cfg, monkeypatch):
     """EA once an hour (run after minute 30, today's hours); catch-up with the archive and the daily totals;
-    a run without ea does not count as a run with 0 stations."""
+    a run without ea does not count as a run with 0 stations. Minimal: no aggregation."""
+    monkeypatch.setattr("feedcase.cycle.aggregate_hours", lambda *a, **k: 0)
     day = dt.datetime(2026, 12, 30)
     calls = []
     for k in range(4):                                       # 12:09, 12:39, 13:09, 13:39; ea is down

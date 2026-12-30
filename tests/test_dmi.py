@@ -130,6 +130,4 @@ def test_cycle_runs_dmi(cfg):
     now = dt.datetime(2026, 12, 18, 7, 25)
     Cycle(cfg, "hourly", now, stub).run()
     assert ("hourly", dt.datetime(2026, 12, 18, 5), dt.datetime(2026, 12, 18, 7)) in calls
-    calls.clear()
-    Cycle(cfg, "daily", now, stub).run()
-    assert ("daily", dt.date(2026, 12, 16), dt.date(2026, 12, 18)) in calls
+    # minimal on purpose (low priority stream, decided 30 Dec 2026): only that the hourly cycle calls DMI

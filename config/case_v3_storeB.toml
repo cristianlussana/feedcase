@@ -26,6 +26,7 @@ lt = "lt_Lithuania"
 lv = "lv_Latvia"
 ee = "ee_Estonia"
 italiameteo = "italiameteo_Italy"
+dwd = "dwd_Germany"
 
 [eu]
 # European streams: data under {root}/eu/<nation>/raw/{hour01,day,month} (lowercase English;
@@ -34,6 +35,7 @@ lt = "lithuania"
 lv = "latvia"
 ee = "estonia"
 italiameteo = "italy"
+dwd = "germany"
 
 [lt]
 # LHMT open data API (feedcase/providers/baltic.py, docs/providers.md); no key
@@ -64,6 +66,12 @@ networks = ["dpcn-basilicata", "dpcn-bolzanoboze", "dpcn-calabria", "dpcn-campan
             "arpafvg", "sir-toscana"]
 # pause after each request (s); the archive back-fill uses 2.5 (feedcase download)
 pause_seconds = 0.0
+
+[dwd]
+# DWD Climate Data Center open data (feedcase/providers/dwd.py, docs/providers.md), no key.
+# eu_hourly: 10-minute `now` files; eu_catchup: hourly `recent` (PR) + official daily (RR +1 day, TAM)
+url = "https://opendata.dwd.de/climate_environment/CDC/observations_germany/climate"
+threads = 4
 
 [dmi]
 # DMI open data metObs (raw observations), no key; see feedcase/providers/dmi.py and the
@@ -119,7 +127,7 @@ minfrac_rr = 0.98
 [cycle]
 # feedcase cycle hourly|catchup|daily|dailylate|monthly|eu_hourly|eu_catchup (docs/operations.md)
 # lower-priority European streams: own cycles eu_hourly (H-2..H) / eu_catchup (72 h), lock "eu"
-eu_providers = ["lt", "lv", "ee"]
+eu_providers = ["lt", "lv", "ee", "dwd"]
 eu_hourly_hours = 3
 eu_catchup_hours = 72
 it_hourly_hours = 3
@@ -296,6 +304,15 @@ daily = [
   { provider = "ee", input = "TA", fun = "max", end_hour = 18, out = "TAX", frac = 0.9 },
   { provider = "ee", input = "TA", fun = "min", end_hour = 18, out = "TAN", frac = 0.9 },
   { provider = "ee", input = "TA", fun = "mean", end_hour = 0, out = "TAM", frac = 0.9 },
+  # Germany (DWD, 30 Dec 2026): window files from the hourly TA and RR_1 (TAX/TAN from TA, which the
+  # history has too); DWD's own daily RR (+1 day) and TAM are separate window-free files
+  { provider = "dwd", input = "TA", fun = "mean", end_hour = 6, out = "TAMRR", frac = 0.9 },
+  { provider = "dwd", input = "TA", fun = "max", end_hour = 6, out = "TAXRR", frac = 0.9 },
+  { provider = "dwd", input = "TA", fun = "min", end_hour = 6, out = "TANRR", frac = 0.9 },
+  { provider = "dwd", input = "RR_1", fun = "sum", end_hour = 6, out = "RR", frac = 0.9 },
+  { provider = "dwd", input = "TA", fun = "max", end_hour = 18, out = "TAX", frac = 0.9 },
+  { provider = "dwd", input = "TA", fun = "min", end_hour = 18, out = "TAN", frac = 0.9 },
+  { provider = "dwd", input = "TA", fun = "mean", end_hour = 0, out = "TAM", frac = 0.9 },
   # Italy (ItaliaMeteo, 29 Dec 2026): window files from the hourly TA and RR_1, as lt
   { provider = "italiameteo", input = "TA", fun = "mean", end_hour = 6, out = "TAMRR", frac = 0.9 },
   { provider = "italiameteo", input = "TA", fun = "max", end_hour = 6, out = "TAXRR", frac = 0.9 },

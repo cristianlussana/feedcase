@@ -188,3 +188,22 @@ Own cycles (peculiar API, decided 29 Dec 2026): `it_hourly` (minutes 24 and 54, 
 - Daily window files from the hourly TA and RR_1 (`[aggregate]`), as Lithuania.
 - Archive back-fill, one day at a time with a pause of 2.5 s per request:
   `feedcase download --config C --provider italiameteo --what hourly --from 2025-01-01T00 --to 2025-12-31T23`
+
+## Germany: DWD open data (`dwd`, 30 Dec 2026)
+
+Prefix `dwd_Germany`, data under `case_real_v3/eu/germany`, Europe section of the monitor, no key.
+Runs in the eu cycles (`[cycle] eu_providers`).
+
+- `eu_hourly`: the five 10-minute `now` products (today only, ~2860 small zips per run, 4 threads).
+  Hour H = (H-1, H]: TA (TT_10), UU (RF_10), FF (FF_10), DD (DD_10) at H:00; RR_1 = sum of the six
+  RWS_10; FG = max FX_10; TAX_1/TAN_1 = max TX_10 / min TN_10 (only complete hours).
+- `eu_catchup`: hourly `recent` (refreshed once a day): PR = `P` (sea level; the only PR source), and
+  TA, UU, RR_1, FF, DD for hours the live runs missed (hour 00 of each day, outages); then DWD's own
+  daily values, last 10 days.
+- Daily (period check 30 Dec 2026, `case3_dwd_periods.py`): `dwd_Germany_RR_%Y%m%d` = RS of the day
+  before (more_precip, 06→06 dated by the start day; RSK of daily/kl where RS is missing);
+  `dwd_Germany_TAM_%Y%m%d` = TMK (calendar day). TXK/TNK (calendar day) are not used: TAX/TAN and the
+  window files come from the hourly files (`[aggregate]`).
+- Station id `DWD<5-digit id>`, lon/lat/z from the `*Beschreibung_Stationen.txt` of each folder.
+- History: `feedcase download --provider dwd --what hourly|daily --dwd-period historical --from … --to …`
+  (one pass per year; zips kept in `case_real_v3/run/dwd_cache`, so each is downloaded once).

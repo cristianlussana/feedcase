@@ -187,6 +187,43 @@ def cmd_download(args: argparse.Namespace) -> int:
             summary = frost.daily(_date(args.date_from), _date(args.date_to or args.date_from))
         if frost.missing_location:
             print(f"Frost v1 stations without a location (not written): {sorted(frost.missing_location)}")
+    elif args.provider == "dwd":
+        # DWD: --dwd-period now (10-min, today), recent (hourly/daily, ~550 days), historical
+        # (one pass per year; zips kept in {root}/run/dwd_cache so each is downloaded once)
+        from .providers.dwd import DAILY_CODES, HOURLY_CODES, Dwd, historical_overlaps
+        p = Dwd(cfg, http)
+        table = HOURLY_CODES if args.what == "hourly" else DAILY_CODES
+        codes = tuple(args.elements or table)
+        bad = [c for c in codes if c not in table]
+        if bad:
+            raise ConfigError(f"dwd {args.what} elements: {', '.join(table)}")
+        per = args.dwd_period
+        if per == "historical":
+            p.cache = cfg.folder("run") / "dwd_cache"
+        summary = {}
+        if args.what == "hourly":
+            a, b = _hour(args.date_from), _hour(args.date_to or args.date_from)
+            if per == "now":
+                summary = p.hourly(a, b, codes)
+            else:
+                y = a.year
+                while y <= b.year:
+                    ya, yb = max(a, dt.datetime(y, 1, 1)), min(b, dt.datetime(y, 12, 31, 23))
+                    part = p.hourly_products(ya, yb, per, codes,
+                                             only=(lambda n, y=y: historical_overlaps(n, y, y)))
+                    print(f"{y}: {len(part)} files, {sum(n for n, _ in part.values())} station lines", flush=True)
+                    summary.update(part)
+                    y += 1
+        else:
+            d0, d1 = _date(args.date_from), _date(args.date_to or args.date_from)
+            y = d0.year
+            while y <= d1.year:
+                ya, yb = max(d0, dt.date(y, 1, 1)), min(d1, dt.date(y, 12, 31))
+                part = p.daily(ya, yb, "recent" if per == "now" else per, codes,
+                               only=(lambda n, y=y: historical_overlaps(n, y - 1, y)))
+                print(f"{y}: {len(part)} files, {sum(n for n, _ in part.values())} station lines", flush=True)
+                summary.update(part)
+                y += 1
     elif args.provider == "italiameteo":
         # archive back-fill: one day at a time (one request per network), polite pause
         from .cycle import make_dem
@@ -431,7 +468,9 @@ def main(argv: list[str] | None = None) -> int:
 
     d = sub.add_parser("download", help="download Frost v1, FMI or SMHI data (CASE v2 files)")
     d.add_argument("--config", required=True, help="TOML configuration file")
-    d.add_argument("--provider", required=True, choices=("frost", "fmi", "smhi", "dmi", "lt", "lv", "ee", "italiameteo"))
+    d.add_argument("--provider", required=True, choices=("frost", "fmi", "smhi", "dmi", "lt", "lv", "ee", "italiameteo", "dwd"))
+    d.add_argument("--dwd-period", default="recent", choices=("now", "recent", "historical"),
+                   help="dwd: now (10-min, today), recent (~550 days) or historical (back-fill)")
     d.add_argument("--pause", default=2.5, type=float,
                    help="italiameteo: seconds between requests (default 2.5, archive back-fill)")
     d.add_argument("--what", required=True, choices=("hourly", "daily"))
@@ -488,7 +527,7 @@ def main(argv: list[str] | None = None) -> int:
     _setup_logging()
     if args.command == "aggregate" and args.date_to is None:
         args.date_to = args.date_from
-    if args.command == "download" and args.provider in ("frost", "fmi", "dmi", "lt", "lv", "ee", "italiameteo") and not args.date_from:
+    if args.command == "download" and args.provider in ("frost", "fmi", "dmi", "lt", "lv", "ee", "italiameteo", "dwd") and not args.date_from:
         p.error(f"{args.provider} downloads need --from")
     try:
         return args.func(args)

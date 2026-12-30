@@ -58,6 +58,10 @@ class Fake:
         self._maybe_fail()
         return {}
 
+    def hourly_products(self, a, b, period):
+        self.calls.append((self.name, "hourly_products", period))
+        return {}
+
     def latest_hour(self):
         self.calls.append((self.name, "latest-hour"))
         return {}
@@ -68,7 +72,7 @@ class Fake:
 
 
 def factories(calls, failing=(), stations=1):
-    return {n: (lambda cfg, n=n: Fake(cfg, n, calls, n in failing, stations)) for n in ("frost", "fmi", "smhi", "dmi", "lt", "lv", "ee", "italiameteo")}
+    return {n: (lambda cfg, n=n: Fake(cfg, n, calls, n in failing, stations)) for n in ("frost", "fmi", "smhi", "dmi", "lt", "lv", "ee", "italiameteo", "dwd")}
 
 
 def test_days_touched():
@@ -204,9 +208,12 @@ def test_eu_cycles_apart(cfg):
     assert not {"lt", "lv", "ee"} & {c[0] for c in calls}
     calls.clear()
     Cycle(cfg, "eu_hourly", NOW, factories(calls)).run()
-    assert [c[0] for c in calls] == ["lt", "lv", "ee"]
+    assert [c[0] for c in calls] == ["lt", "lv", "ee", "dwd"]
     assert LOCK_GROUP["eu_hourly"] == LOCK_GROUP["eu_catchup"] == "eu"
     assert "italiameteo" not in {c[0] for c in calls}
+    calls.clear()
+    Cycle(cfg, "eu_catchup", NOW, factories(calls)).run()
+    assert ("dwd", "hourly_products", "recent") in calls and any(c[:2] == ("dwd", "daily") for c in calls)
     calls.clear()
     Cycle(cfg, "it_hourly", NOW, factories(calls)).run()
     assert [c[0] for c in calls] == ["italiameteo"]

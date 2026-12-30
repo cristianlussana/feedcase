@@ -22,7 +22,7 @@ INK, INK2, GRID, NEUTRAL = "#191919", "#666666", "#e6e6e6", "#efefef"
 MISSING = "#3a3a3a"
 PROVIDER_COLOR = {"frost": SERIES[0], "fmi": SERIES[1], "smhi": SERIES[2], "dmi": SERIES[3],
                   "lt": SERIES[4], "lv": SERIES[5], "ee": SERIES[6],
-                  "italiameteo": SERIES[0]}   # Europe section only: frost is never drawn there
+                  "italiameteo": SERIES[0], "dwd": SERIES[1]}   # Europe section only: frost is never drawn there
 # fixed colour per cycle (the main and the Europe jobs figures never share a cycle, so the
 # Europe cycles reuse the first slots; never more than the 7 validated colours)
 CYCLE_COLOR = {"hourly": SERIES[0], "catchup": SERIES[1], "daily": SERIES[2], "dailylate": SERIES[3],

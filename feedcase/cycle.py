@@ -42,7 +42,8 @@ WATCH = {"frost": ("TA", "UU", "PR", "FF", "DD", "RR_1"),
          "dmi": ("TA", "UU", "PR", "FF", "DD", "RR_1")}
 EU_WATCH = {"lt": ("TA", "UU", "RR_1"),
             "lv": ("TA", "UU", "PR", "FF", "DD", "RR_1"),
-            "ee": ("TA", "RR_1")}
+            "ee": ("TA", "RR_1"),
+            "dwd": ("TA", "UU", "FF", "RR_1")}
 BALTIC = ("lt", "lv", "ee")
 # Italy (ItaliaMeteo) has its own cycles it_hourly / it_catchup and lock group "it" (decided 29 Dec 2026)
 IT_WATCH = {"italiameteo": ("TA", "RR_1")}
@@ -167,6 +168,9 @@ class Cycle:
         if name == "pws":
             return make_pws(self.cfg)
         http = make_http(self.cfg, name)
+        if name == "dwd":
+            from .providers.dwd import Dwd
+            return Dwd(self.cfg, http)
         if name == "italiameteo":
             from .providers.italiameteo import ItaliaMeteo
             return ItaliaMeteo(self.cfg, http, make_dem(self.cfg))
@@ -278,6 +282,24 @@ class Cycle:
 
     def run_eu_catchup(self):
         self._eu(int(self.opt("eu_catchup_hours", 72)))
+        if "dwd" in self.cfg.providers and "dwd" in self.opt("eu_providers", list(BALTIC)):
+            self._dwd_catchup()
+
+    def _dwd_catchup(self):
+        """DWD: hourly `recent` (PR at sea level, and hours the live runs missed) and the official daily
+        values (RR +1 day, TAM), refreshed by DWD once a day."""
+        nh = int(self.opt("eu_catchup_hours", 72))
+        a, b = self.H - dt.timedelta(hours=nh - 1), self.H
+        out = self.step("dwd", f"hourly recent {a:%Y-%m-%dT%H}..{b:%Y-%m-%dT%H}",
+                        lambda p: p.hourly_products(a, b, "recent"))
+        d0 = self.D - dt.timedelta(days=int(self.opt("dwd_daily_days", 10)))
+        self.step("dwd", f"daily recent {d0}..{self.D}", lambda p: p.daily(d0, self.D, "recent"))
+        touched = {self._hour_of(path) for path in out} - {None}
+        try:
+            aggregate_hours(self.cfg, "dwd", touched)
+        except Exception as exc:
+            log.exception("%s dwd aggregation failed: %s", self.name, exc)
+            self.results.append(("dwd", "aggregation", "FAIL", 0, 0, 0, 0, 0))
 
     def run_it_hourly(self):
         out = self._eu(int(self.opt("it_hourly_hours", 3)), ["italiameteo"])

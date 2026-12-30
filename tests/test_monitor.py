@@ -191,3 +191,17 @@ def test_full_run_draws_everything(cfg, tmp_path):
     assert (Path(cfg.paths["root"]) / "monitor/pws_day_202612.csv").is_file()
     assert not list(Path(cfg.sections["monitor"]["staging_dir"]).glob("*.part*"))
     run_monitor(cfg, NOW + dt.timedelta(hours=2))   # second run on the stored tables
+
+
+def test_jobs_figure_all_cycles(tmp_path):
+    """Every cycle has a fixed colour (the eu and it cycles crashed the Europe jobs figure, 30 Dec 2026)."""
+    import pandas as pd
+    from feedcase.cycle import CYCLES
+    from feedcase.monitor import plots
+    t0 = pd.Timestamp("2026-12-30 10:00")
+    jobs = pd.DataFrame([{"start": t0 + pd.Timedelta(minutes=5 * i), "cycle": c, "secs": 60.0, "rc": 0,
+                          "provider": "italiameteo", "retry": 0, "ok": True} for i, c in enumerate(CYCLES)])
+    assert set(CYCLES) <= set(plots.CYCLE_COLOR)
+    (tmp_path / "st").mkdir()
+    (tmp_path / "out").mkdir()
+    assert plots.jobs_figure(jobs, 100, tmp_path / "st", tmp_path / "out", "eu_jobs.png").name == "eu_jobs.png"

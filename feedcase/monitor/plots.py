@@ -23,6 +23,11 @@ MISSING = "#3a3a3a"
 PROVIDER_COLOR = {"frost": SERIES[0], "fmi": SERIES[1], "smhi": SERIES[2], "dmi": SERIES[3],
                   "lt": SERIES[4], "lv": SERIES[5], "ee": SERIES[6],
                   "italiameteo": SERIES[0]}   # Europe section only: frost is never drawn there
+# fixed colour per cycle (the main and the Europe jobs figures never share a cycle, so the
+# Europe cycles reuse the first slots; never more than the 7 validated colours)
+CYCLE_COLOR = {"hourly": SERIES[0], "catchup": SERIES[1], "daily": SERIES[2], "dailylate": SERIES[3],
+               "monthly": SERIES[4], "eu_hourly": SERIES[0], "eu_catchup": SERIES[1],
+               "it_hourly": SERIES[2], "it_catchup": SERIES[3]}
 V3, V2 = SERIES[0], SERIES[1]
 # ratio to the 30-day median: red (0) -> neutral (1) -> blue (>1)
 RATIO_CMAP = LinearSegmentedColormap.from_list(
@@ -181,14 +186,12 @@ def jobs_figure(jobs: pd.DataFrame, expected: int, staging: Path, out: Path, nam
         return save(fig, staging, out, name)
     per_job = jobs.drop_duplicates(["start", "cycle"])
     ax = axes[0]
-    cycles = ["hourly", "catchup", "daily", "dailylate", "monthly", "eu_hourly", "eu_catchup",
-              "it_hourly", "it_catchup"]
-    for i, c in enumerate(cycles):
+    for c, color in CYCLE_COLOR.items():
         d = per_job[per_job["cycle"] == c]
         if d.empty:
             continue
         okd = d[d["rc"] == 0]
-        ax.scatter(okd["start"], okd["secs"] / 60, s=10, color=SERIES[i], label=c, zorder=2)
+        ax.scatter(okd["start"], okd["secs"] / 60, s=10, color=color, label=c, zorder=2)
     bad = per_job[per_job["rc"] != 0]
     if not bad.empty:
         ax.scatter(bad["start"], bad["secs"] / 60, s=40, marker="x", color=CRIT, lw=2,

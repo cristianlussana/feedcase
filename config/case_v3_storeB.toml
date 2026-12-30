@@ -25,6 +25,7 @@ pws = "pws_Nordic"
 lt = "lt_Lithuania"
 lv = "lv_Latvia"
 ee = "ee_Estonia"
+italiameteo = "italiameteo_Italy"
 
 [eu]
 # European streams: data under {root}/eu/<nation>/raw/{hour01,day,month} (lowercase English;
@@ -32,6 +33,7 @@ ee = "ee_Estonia"
 lt = "lithuania"
 lv = "latvia"
 ee = "estonia"
+italiameteo = "italy"
 
 [lt]
 # LHMT open data API (feedcase/providers/baltic.py, docs/providers.md); no key
@@ -46,6 +48,22 @@ oper_hours = 47
 [ee]
 # Estonian Environment Agency observations XML: one snapshot (current hour only, no history)
 url = "https://www.ilmateenistus.ee/ilma_andmed/xml/observations.php"
+
+[italiameteo]
+# ItaliaMeteo / MeteoHub observations (feedcase/providers/italiameteo.py, docs/providers.md):
+# last 10 days without login; older data need the MeteoHub login (file with username=/password=,
+# chmod 600, never in the repo or the logs). Own cycles it_hourly / it_catchup (lock "it").
+url = "https://meteohub.agenziaitaliameteo.it"
+credentials = "~/.config/case3/italiameteo.cfg"
+license = "CCBY_COMPLIANT"
+# all OBS datasets except the sea stations boa and marefe (decided 29 Dec 2026)
+networks = ["dpcn-basilicata", "dpcn-bolzanoboze", "dpcn-calabria", "dpcn-campania", "dpcn-lazio",
+            "dpcn-liguria", "dpcn-lombardia", "dpcn-marche", "dpcn-molise", "dpcn-piemonte",
+            "dpcn-puglia", "dpcn-sardegna", "dpcn-sicilia", "dpcn-umbria", "dpcn-veneto", "agrmet",
+            "claster", "locali", "simnbo", "simnpr", "spdsra", "urbane", "open-trentino", "mnw",
+            "arpafvg", "sir-toscana"]
+# pause after each request (s); the archive back-fill uses 2.5 (feedcase download)
+pause_seconds = 0.0
 
 [dmi]
 # DMI open data metObs (raw observations), no key; see feedcase/providers/dmi.py and the
@@ -104,6 +122,8 @@ minfrac_rr = 0.98
 eu_providers = ["lt", "lv", "ee"]
 eu_hourly_hours = 3
 eu_catchup_hours = 72
+it_hourly_hours = 3
+it_catchup_hours = 72
 hourly_hours = 3          # hourly: hours H-2..H
 catchup_hours = 72        # catchup: the last 72 hours
 smhi_catchup_hours = [0]  # catchup: SMHI latest-day per station (~1200 requests) only in these runs (UTC)
@@ -276,6 +296,14 @@ daily = [
   { provider = "ee", input = "TA", fun = "max", end_hour = 18, out = "TAX", frac = 0.9 },
   { provider = "ee", input = "TA", fun = "min", end_hour = 18, out = "TAN", frac = 0.9 },
   { provider = "ee", input = "TA", fun = "mean", end_hour = 0, out = "TAM", frac = 0.9 },
+  # Italy (ItaliaMeteo, 29 Dec 2026): window files from the hourly TA and RR_1, as lt
+  { provider = "italiameteo", input = "TA", fun = "mean", end_hour = 6, out = "TAMRR", frac = 0.9 },
+  { provider = "italiameteo", input = "TA", fun = "max", end_hour = 6, out = "TAXRR", frac = 0.9 },
+  { provider = "italiameteo", input = "TA", fun = "min", end_hour = 6, out = "TANRR", frac = 0.9 },
+  { provider = "italiameteo", input = "RR_1", fun = "sum", end_hour = 6, out = "RR", frac = 0.9 },
+  { provider = "italiameteo", input = "TA", fun = "max", end_hour = 18, out = "TAX", frac = 0.9 },
+  { provider = "italiameteo", input = "TA", fun = "min", end_hour = 18, out = "TAN", frac = 0.9 },
+  { provider = "italiameteo", input = "TA", fun = "mean", end_hour = 0, out = "TAM", frac = 0.9 },
 ]
 
 [ecad]
@@ -367,4 +395,4 @@ fylker_shp = "/lustre/storeB/project/metkl/senorge2/geoinfo/kin2100_2024_geoinfo
 elevation_bands = [0, 100, 300, 500, 800, 1200]
 providers = ["frost_Norway", "fmi_Finland", "smhi_Sweden", "dmi_Denmark"]
 # European streams ([eu] table) get their own "Europe" section (tables eu_*.csv, figures eu_*.png)
-eu_expected_jobs = 50     # 48 eu_hourly + 2 eu_catchup
+eu_expected_jobs = 100    # 48 eu_hourly + 2 eu_catchup + 48 it_hourly + 2 it_catchup

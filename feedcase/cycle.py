@@ -30,9 +30,11 @@ from .http import Http
 
 log = logging.getLogger("feedcase.cycle")
 
-CYCLES = ("hourly", "catchup", "daily", "dailylate", "monthly", "eu_hourly", "eu_catchup")
+CYCLES = ("hourly", "catchup", "daily", "dailylate", "monthly", "eu_hourly", "eu_catchup",
+          "it_hourly", "it_catchup")
 LOCK_GROUP = {"hourly": "hourly", "catchup": "hourly", "daily": "daily", "dailylate": "daily",
-              "monthly": "monthly", "eu_hourly": "eu", "eu_catchup": "eu"}
+              "monthly": "monthly", "eu_hourly": "eu", "eu_catchup": "eu",
+              "it_hourly": "it", "it_catchup": "it"}
 # elements watched for the ALERT file (0 stations in `alert_runs` hourly runs in a row)
 WATCH = {"frost": ("TA", "UU", "PR", "FF", "DD", "RR_1"),
          "fmi": ("TA", "UU", "PR", "FF", "DD", "RR_1"),
@@ -42,6 +44,8 @@ EU_WATCH = {"lt": ("TA", "UU", "RR_1"),
             "lv": ("TA", "UU", "PR", "FF", "DD", "RR_1"),
             "ee": ("TA", "RR_1")}
 BALTIC = ("lt", "lv", "ee")
+# Italy (ItaliaMeteo) has its own cycles it_hourly / it_catchup and lock group "it" (decided 29 Dec 2026)
+IT_WATCH = {"italiameteo": ("TA", "RR_1")}
 
 
 class Busy(RuntimeError):
@@ -163,6 +167,9 @@ class Cycle:
         if name == "pws":
             return make_pws(self.cfg)
         http = make_http(self.cfg, name)
+        if name == "italiameteo":
+            from .providers.italiameteo import ItaliaMeteo
+            return ItaliaMeteo(self.cfg, http, make_dem(self.cfg))
         if name in BALTIC:
             from .providers.baltic import make_baltic
             return make_baltic(name, self.cfg, http, make_dem(self.cfg))
@@ -241,13 +248,14 @@ class Cycle:
         except ValueError:
             return None
 
-    def _eu(self, nh: int):
-        """Lower-priority European streams ([cycle] eu_providers, default lt, lv, ee): own
-        cycles, own lock group ("eu") and own cron lines, so they never delay the main runs."""
+    def _eu(self, nh: int, providers=None):
+        """Lower-priority European streams ([cycle] eu_providers, default lt, lv, ee; Italy via
+        it_hourly/it_catchup): own cycles, own lock groups ("eu", "it") and own cron lines, so
+        they never delay the main runs."""
         hours = self._hours(nh)
         a, b = hours[0], hours[-1]
         out = {}
-        for name in self.opt("eu_providers", list(BALTIC)):
+        for name in providers if providers is not None else self.opt("eu_providers", list(BALTIC)):
             if name not in self.cfg.providers:
                 continue
             a2 = a
@@ -270,6 +278,13 @@ class Cycle:
 
     def run_eu_catchup(self):
         self._eu(int(self.opt("eu_catchup_hours", 72)))
+
+    def run_it_hourly(self):
+        out = self._eu(int(self.opt("it_hourly_hours", 3)), ["italiameteo"])
+        self.alerts(out, watch=IT_WATCH, state_name="it_hourly_counts.json")
+
+    def run_it_catchup(self):
+        self._eu(int(self.opt("it_catchup_hours", 72)), ["italiameteo"])
 
     def run_hourly(self):
         out = self._hourly(int(self.opt("hourly_hours", 3)), "latest-hour")

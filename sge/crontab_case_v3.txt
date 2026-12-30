@@ -21,6 +21,9 @@ v3cfg=/home/klimatop/projects/r8/feedcase/config/case_v3_storeB.toml
 # own lock, lower SGE priority (-p -100), so they never delay the runs above
 9,39 * * * * /bin/rcron $qsub -p -100 -o $v3sge -j y $v3job eu_hourly $v3cfg
 50 2,14 * * * /bin/rcron $qsub -p -100 -o $v3sge -j y $v3job eu_catchup $v3cfg
+# Italy (ItaliaMeteo / MeteoHub): own cycles and lock group "it" (peculiar API, decided 29 Dec 2026)
+24,54 * * * * /bin/rcron $qsub -p -100 -o $v3sge -j y $v3job it_hourly $v3cfg
+55 3,15 * * * /bin/rcron $qsub -p -100 -o $v3sge -j y $v3job it_catchup $v3cfg
 # monitoring plots -> /lustre/storeB/project/metkl/senorge2/lab/case3_monitor
 12 */2 * * * /bin/rcron $qsub -o $v3sge -j y $v3mon $v3cfg
 # CASE v3 (feedcase) - end

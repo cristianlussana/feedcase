@@ -68,7 +68,7 @@ class Fake:
 
 
 def factories(calls, failing=(), stations=1):
-    return {n: (lambda cfg, n=n: Fake(cfg, n, calls, n in failing, stations)) for n in ("frost", "fmi", "smhi", "dmi", "lt", "lv", "ee")}
+    return {n: (lambda cfg, n=n: Fake(cfg, n, calls, n in failing, stations)) for n in ("frost", "fmi", "smhi", "dmi", "lt", "lv", "ee", "italiameteo")}
 
 
 def test_days_touched():
@@ -206,3 +206,8 @@ def test_eu_cycles_apart(cfg):
     Cycle(cfg, "eu_hourly", NOW, factories(calls)).run()
     assert [c[0] for c in calls] == ["lt", "lv", "ee"]
     assert LOCK_GROUP["eu_hourly"] == LOCK_GROUP["eu_catchup"] == "eu"
+    assert "italiameteo" not in {c[0] for c in calls}
+    calls.clear()
+    Cycle(cfg, "it_hourly", NOW, factories(calls)).run()
+    assert [c[0] for c in calls] == ["italiameteo"]
+    assert LOCK_GROUP["it_hourly"] == LOCK_GROUP["it_catchup"] == "it"

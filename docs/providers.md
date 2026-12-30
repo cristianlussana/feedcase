@@ -163,3 +163,25 @@ and `eu_catchup` (02:50 and 14:50, last 72 h), lock group `eu`, SGE priority -10
 - **Estonia** (Keskkonnaagentuur): one snapshot of ~154 stations (many hydrological; TA ~97, RR_1 ~49,
   wind ~40), written for the hour of its timestamp (floored). Id `EE<wmocode>`, else `EE<name>` (ASCII).
   No history and no catch-up: an hour missed by every run of that hour is lost. z from the DEM.
+
+## Italy: ItaliaMeteo / MeteoHub (`italiameteo`, 30 Dec 2026)
+
+Prefix `italiameteo_Italy`, data under `case_real_v3/eu/italy`, Europe section of the monitor.
+Own cycles (peculiar API, decided 29 Dec 2026): `it_hourly` (minutes 24 and 54, hours H-2..H) and
+`it_catchup` (03:55 and 15:55, last 72 h), lock group `it`, SGE priority -100, ALERT state
+`run/it_hourly_counts.json` (TA, RR_1).
+
+- `GET https://meteohub.agenziaitaliameteo.it/api/observations?networks=<net>&q=reftime: >=…,<=…;license:CCBY_COMPLIANT`
+  (no space after `license:`), one request per network and per 24 h; 26 networks = all OBS datasets
+  except the sea stations `boa` and `marefe` (`[italiameteo] networks`).
+- The last 10 days need no login. Older data (archive back-fill) log in with the MeteoHub account:
+  `~/.config/case3/italiameteo.cfg`, chmod 600, lines `username=` and `password=`; the token is kept in
+  memory only and nothing of it is logged.
+- 10-minute values in SI units. Hour H = period (H-1, H]: TA (B12101, K → °C), UU (B13003), PR (B10051,
+  sea level, Pa → hPa), FF (B11002), DD (B11001) at H:00; FG (B11041) maximum and RR_1 (B13011) sum of
+  the values that tile the hour (incomplete hours are not written). `rel = 0` values are dropped.
+- Station id `IT<network>_<lat×1e4>_<lon×1e4>` (the API has no station id); elevation from the
+  station details (B07030) when present, else the DEM.
+- Daily window files from the hourly TA and RR_1 (`[aggregate]`), as Lithuania.
+- Archive back-fill, one day at a time with a pause of 2.5 s per request:
+  `feedcase download --config C --provider italiameteo --what hourly --from 2025-01-01T00 --to 2025-12-31T23`

@@ -126,7 +126,7 @@ def test_cycle_runs_dmi(cfg):
         def daily(self, a, b):
             calls.append(("daily", a, b))
             return {}
-    stub = {n: (lambda c: Fake()) for n in ("frost", "fmi", "smhi", "dmi", "lt", "lv", "ee")}
+    stub = {n: (lambda c: Fake()) for n in ("frost", "fmi", "smhi", "dmi", "lt", "lv", "ee", "italiameteo")}
     now = dt.datetime(2026, 12, 18, 7, 25)
     Cycle(cfg, "hourly", now, stub).run()
     assert ("hourly", dt.datetime(2026, 12, 18, 5), dt.datetime(2026, 12, 18, 7)) in calls

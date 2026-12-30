@@ -185,7 +185,7 @@ def run_monitor(cfg: Config, now: dt.datetime | None = None) -> list[Path]:
 
     # D, E
     eu = [pv for pv in cfg.providers if cfg.nation(pv)]
-    mainjobs = jobs[~jobs["provider"].isin(["pws"] + eu) & ~jobs["cycle"].str.startswith("eu_")] if len(jobs) else jobs
+    mainjobs = jobs[~jobs["provider"].isin(["pws"] + eu) & ~jobs["cycle"].str.startswith(("eu_", "it_"))] if len(jobs) else jobs
     ops = [plots.jobs_figure(mainjobs, s.expected_jobs,
                              st, out, "jobs.png"),
            plots.freshness_figure(fresh, "TA", st, out, "freshness_TA.png"),

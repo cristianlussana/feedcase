@@ -21,7 +21,8 @@ GOOD, WARN, SERIOUS, CRIT = "#0aac23", "#fbb315", "#f18a59", "#dc3c3d"
 INK, INK2, GRID, NEUTRAL = "#191919", "#666666", "#e6e6e6", "#efefef"
 MISSING = "#3a3a3a"
 PROVIDER_COLOR = {"frost": SERIES[0], "fmi": SERIES[1], "smhi": SERIES[2], "dmi": SERIES[3],
-                  "lt": SERIES[4], "lv": SERIES[5], "ee": SERIES[6]}
+                  "lt": SERIES[4], "lv": SERIES[5], "ee": SERIES[6],
+                  "italiameteo": SERIES[0]}   # Europe section only: frost is never drawn there
 V3, V2 = SERIES[0], SERIES[1]
 # ratio to the 30-day median: red (0) -> neutral (1) -> blue (>1)
 RATIO_CMAP = LinearSegmentedColormap.from_list(
@@ -180,7 +181,8 @@ def jobs_figure(jobs: pd.DataFrame, expected: int, staging: Path, out: Path, nam
         return save(fig, staging, out, name)
     per_job = jobs.drop_duplicates(["start", "cycle"])
     ax = axes[0]
-    cycles = ["hourly", "catchup", "daily", "dailylate", "monthly", "eu_hourly", "eu_catchup"]
+    cycles = ["hourly", "catchup", "daily", "dailylate", "monthly", "eu_hourly", "eu_catchup",
+              "it_hourly", "it_catchup"]
     for i, c in enumerate(cycles):
         d = per_job[per_job["cycle"] == c]
         if d.empty:

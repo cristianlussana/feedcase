@@ -52,5 +52,8 @@ complete day), `pws_elevation.png`, `pws_fylker.png`, `pws_map_fylke.png`. Table
 The European streams (`[eu]` table) are not in the main figures; their own section has a status
 table per stream (same rules as the main status), `eu_heat_hourly_<p>.png`, `eu_heat_daily_<p>.png`,
 `eu_jobs.png` (eu cycles only, expected `eu_expected_jobs` = 50 per day), `eu_freshness_TA.png`,
-`eu_map_streams.png` and `eu_map_TA.png` (extent from the stations). Tables `eu_hour01_*`, `eu_day_*`,
+`eu_map_streams.png` and `eu_map_TA.png` (extent from the stations); `eu_map_density_TA.png` and
+`eu_map_density_RR_1.png`: stations per 1000 km² per country (European streams by the country of the
+stream; the Nordic countries for comparison, point in country, shared stations counted once, dashed
+outline), with the tables `eu_density_TA.csv` and `eu_density_RR_1.csv` (areas in ETRS89-LAEA). Tables `eu_hour01_*`, `eu_day_*`,
 `eu_fresh_*` in the cache folder. `jobs.png` shows the main streams and cycles only.

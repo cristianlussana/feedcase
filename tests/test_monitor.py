@@ -185,7 +185,7 @@ def test_full_run_draws_everything(cfg, tmp_path):
     page = (out / "index.html").read_text()
     assert "heat_hourly_smhi.png" in page and "CASE v3 monitor" in page
     assert "PWS (private weather stations)" in page and "heat_hourly_pws" not in page
-    assert "Europe (lower-priority national streams)" in page and "eu_jobs.png" in page
+    assert "Europe (lower-priority national streams)" in page and "eu_jobs.png" in page and "eu_map_density_RR_1.png" in page
     assert "src='heat_hourly_lt.png'" not in page and "eu_heat_hourly_lt.png" in page
     assert all(ord(ch) < 128 for ch in page)
     assert (Path(cfg.paths["root"]) / "monitor/pws_day_202612.csv").is_file()
@@ -205,3 +205,32 @@ def test_jobs_figure_all_cycles(tmp_path):
     (tmp_path / "st").mkdir()
     (tmp_path / "out").mkdir()
     assert plots.jobs_figure(jobs, 100, tmp_path / "st", tmp_path / "out", "eu_jobs.png").name == "eu_jobs.png"
+
+
+def test_density_table(tmp_path):
+    """Country density: European streams by stream country, Nordic streams point in country."""
+    import datetime as dt
+    from shapely.geometry import box
+    from feedcase.config import load_config
+    from feedcase.monitor.europe import density_table
+    from feedcase.stationfile import Row, update_station_file
+    from feedcase.names import hourly_path
+    cfg = load_config(ROOT / "config" / "case_v3_storeB.toml")
+    cfg.override_paths([f"root={tmp_path}/case_real_v3"])
+    T = dt.datetime(2026, 12, 30, 9)
+    update_station_file(hourly_path(cfg, "italiameteo", "TA", T),
+                        [Row.from_values(f"IT{k}", 9 + k / 10, 45, 100, 5.0) for k in range(4)])
+    update_station_file(hourly_path(cfg, "frost", "TA", T), [Row.from_values("A", 10.0, 60.0, 1, 1.0)])
+    update_station_file(hourly_path(cfg, "smhi", "TA", T), [Row.from_values("B", 10.001, 60.002, 1, 1.0),
+                                                              Row.from_values("C", 15.0, 60.0, 1, 1.0)])
+
+    class Geo:
+        def countries_by_name(self, names):
+            return {"italy": box(6, 36, 19, 47)}
+
+        def countries(self):
+            return {"Norway": box(4, 58, 12, 71), "Sweden": box(12.0001, 55, 24, 69)}
+    t, shapes = density_table(cfg, Geo(), {"italiameteo": "italiameteo_Italy"}, "TA", T)
+    n = dict(zip(t["country"], t["stations"]))
+    assert n == {"italy": 4, "norway": 1, "sweden": 1}     # A and B are the same place
+    assert set(t["group"]) == {"europe", "nordic"} and (t["density"] > 0).all()

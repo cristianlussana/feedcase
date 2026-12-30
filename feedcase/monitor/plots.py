@@ -355,6 +355,35 @@ def map_fylke_density(counts: pd.DataFrame, geo, title: str, staging: Path, out:
     return save(fig, staging, out, name)
 
 
+def map_country_density(table: pd.DataFrame, shapes: dict, geo, title: str, extent, staging: Path,
+                        out: Path, name: str) -> Path:
+    """Countries coloured by stations per 1000 km2 (table: country, stations, area_km2, density,
+    group = "europe" | "nordic"); the Nordic countries (for comparison) get a dashed outline."""
+    style()
+    from cartopy.feature import ShapelyFeature
+    fig, ax = _map_fig(geo, title, extent)
+    if table.empty or not shapes:
+        _empty(ax, "no stations" if shapes else "no Natural Earth countries")
+        return save(fig, staging, out, name)
+    vmax = max(float(table["density"].max()), 1e-6)
+    for r in table.itertuples(index=False):
+        g = shapes.get(r.country)
+        if g is None:
+            continue
+        nordic = r.group == "nordic"
+        ax.add_feature(ShapelyFeature([g], _pc()), facecolor=FRAC_CMAP(r.density / vmax),
+                       edgecolor=INK2 if nordic else "white", linewidth=0.9 if nordic else 0.6,
+                       linestyle="--" if nordic else "-", alpha=0.75 if nordic else 1.0, zorder=2)
+        pt = g.representative_point()
+        ax.text(pt.x, pt.y, f"{r.density:.1f}", transform=_pc(), ha="center", va="center", fontsize=8,
+                color="white" if r.density / vmax > 0.45 else INK, zorder=3)
+    sm = plt.cm.ScalarMappable(cmap=FRAC_CMAP, norm=plt.Normalize(0, vmax))
+    cb = fig.colorbar(sm, ax=ax, shrink=0.55, pad=0.03)
+    cb.set_label("stations per 1000 km² (dashed: Nordic streams)", color=INK2)
+    cb.outline.set_visible(False)
+    return save(fig, staging, out, name)
+
+
 # ------------------------------------------------------------------ G elevation, fylker
 def elevation_figure(panels: list[tuple[str, pd.DataFrame, pd.DataFrame | None]], land: pd.Series | None,
                      labels: list[str], title: str, staging: Path, out: Path, name: str) -> Path:

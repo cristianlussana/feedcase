@@ -15,6 +15,16 @@ log = logging.getLogger("feedcase.monitor")
 
 EXTENT = (3.0, 33.0, 53.5, 71.5)       # lon0, lon1, lat0, lat1
 NORDIC = {"NOR": "Norway", "SWE": "Sweden", "FIN": "Finland", "DNK": "Denmark"}
+# [eu] nation folder -> Natural Earth NAME where the two differ
+NE_NAME = {"uk": "United Kingdom"}
+
+
+def area_km2(geom) -> float:
+    """Area of a lon/lat polygon in an equal-area projection (ETRS89-LAEA, EPSG:3035)."""
+    import shapely
+    from pyproj import Transformer
+    t = Transformer.from_crs("EPSG:4326", "EPSG:3035", always_xy=True)
+    return shapely.transform(geom, lambda xy: np.column_stack(t.transform(xy[:, 0], xy[:, 1]))).area / 1e6
 BANDS = [0, 100, 300, 500, 800, 1200]
 
 
@@ -77,6 +87,20 @@ class Geo:
             a3 = r.attributes.get("ADM0_A3")
             if a3 in NORDIC:
                 out[NORDIC[a3]] = r.geometry
+        return out
+
+    def countries_by_name(self, names) -> dict[str, object]:
+        """Natural Earth country shapes for nation folder names (italy, lithuania, uk, ...)."""
+        p = self.ne_file("10m", "cultural", "admin_0_countries")
+        if p is None:
+            return {}
+        import cartopy.io.shapereader as shp
+        want = {NE_NAME.get(n, n.title()).lower(): n for n in names}
+        out = {}
+        for r in shp.Reader(str(p)).records():
+            nm = str(r.attributes.get("NAME", "")).lower()
+            if nm in want:
+                out[want[nm]] = r.geometry
         return out
 
     # -------------------------------------------------- maps

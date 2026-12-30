@@ -75,4 +75,61 @@ def figures(cfg, s, geo, now: dt.datetime, jobs: pd.DataFrame, provider_status) 
                                      st, out, "eu_map_streams.png"))
     written.append(plots.map_values(ta, f"European streams: TA {T:%Y-%m-%d %H} UTC", "°C", geo, st, out,
                                     "eu_map_TA.png", cmap="RdBu_r", center=0.0, extent=ext))
+    for el in ("TA", "RR_1"):
+        written.append(density_map(cfg, geo, provs, el, T, st, out))
     return written, status
+
+
+NORDIC_STREAMS = ("frost", "fmi", "smhi", "dmi")
+
+
+def density_table(cfg, geo, provs: dict, element: str, T: dt.datetime) -> tuple[pd.DataFrame, dict]:
+    """Stations with a value per country for hour T. European streams: the country of the stream
+    ([eu] table). Nordic streams (for comparison): point in country, stations at the same place
+    (0.01 deg) counted once, because Frost, FMI, SMHI and DMI share some stations."""
+    from .geo import NORDIC, area_km2
+    nations = {p: cfg.nation(p) for p in provs}
+    shapes = geo.countries_by_name(sorted(set(nations.values())))
+    nordic_shapes = {name.lower(): g for name, g in geo.countries().items()} if hasattr(geo, "countries") else {}
+    rows = []
+    count = {}
+    for p, pre in provs.items():
+        df = read_stations(cfg.folder("hour01", T, p) / f"{pre}_{element}_{T:%Y%m%d%H}.txt")
+        if df is not None:
+            count[nations[p]] = count.get(nations[p], 0) + int(df["value"].notna().sum())
+    for n, g in shapes.items():
+        rows.append({"country": n, "group": "europe", "stations": count.get(n, 0), "area_km2": area_km2(g)})
+    if nordic_shapes:
+        frames = []
+        for p in NORDIC_STREAMS:
+            if p not in cfg.providers:
+                continue
+            df = read_stations(cfg.folder("hour01", T, p) / f"{cfg.prefix(p)}_{element}_{T:%Y%m%d%H}.txt")
+            if df is not None:
+                frames.append(df[df["value"].notna()])
+        pts = pd.concat(frames, ignore_index=True) if frames else pd.DataFrame(columns=["lon", "lat"])
+        pts = pts.assign(k=list(zip(pts["lon"].round(2), pts["lat"].round(2)))).drop_duplicates("k")
+        import shapely
+        xy = shapely.points(pts["lon"].to_numpy(float), pts["lat"].to_numpy(float)) if len(pts) else []
+        for name, g in nordic_shapes.items():
+            n = int(shapely.contains(g, xy).sum()) if len(pts) else 0
+            rows.append({"country": name, "group": "nordic", "stations": n, "area_km2": area_km2(g)})
+            shapes[name] = g
+    t = pd.DataFrame(rows, columns=["country", "group", "stations", "area_km2"])
+    t["density"] = 1000 * t["stations"] / t["area_km2"]
+    return t.sort_values(["group", "country"]).reset_index(drop=True), shapes
+
+
+def density_map(cfg, geo, provs, element, T, st, out) -> Path:
+    t, shapes = density_table(cfg, geo, provs, element, T)
+    out.mkdir(parents=True, exist_ok=True)
+    t.round({"area_km2": 0, "density": 2}).to_csv(out / f"eu_density_{element}.csv", index=False)
+    eu = [shapes[c] for c in t.loc[t["group"] == "europe", "country"] if c in shapes]
+    if eu:
+        import shapely
+        x0, y0, x1, y1 = shapely.union_all(eu + [shapes[c] for c in t.loc[t["group"] == "nordic", "country"]]).bounds
+        ext = (max(x0 - 1, -25.0), min(x1 + 1, 45.0), max(y0 - 1, 34.0), min(y1 + 1, 72.0))
+    else:
+        ext = None
+    return plots.map_country_density(t, shapes, geo, f"{element} stations per 1000 km² ({T:%d %b %H} UTC)",
+                                     ext, st, out, f"eu_map_density_{element}.png")

@@ -91,3 +91,16 @@ def test_historical_names():
     n = "stundenwerte_TU_03987_18930101_20251231_hist.zip"
     assert historical_overlaps(n, 1950, 1950) and not historical_overlaps(n, 2026, 2026)
     assert historical_overlaps("stundenwerte_TU_03987_akt.zip", 1800, 1800)
+
+
+def test_hourly_recent_bounds(cfg):
+    tu = ("STATIONS_ID;MESS_DATUM;QN_9;TT_TU;RF_TU;eor\n3987;2026122822;    1;   5.1;  90.0;eor\n"
+          "3987;2026122823;    1;   5.0;  91.0;eor\n3987;2026122900;    1;   4.9;  92.0;eor\n")
+    p0 = "STATIONS_ID;MESS_DATUM;QN_8;   P;  P0;eor\n3987;2026122823;    1; 1013.8; 1001.9;eor\n"
+    files = {"hourly/air_temperature/recent": ("stundenwerte_TU_03987_akt.zip", "produkt_tu_stunde_03987.txt", tu),
+             "hourly/pressure/recent": ("stundenwerte_P0_03987_akt.zip", "produkt_p0_stunde_03987.txt", p0)}
+    out = Dwd(cfg, FakeHttp(route_for(files))).hourly_products(dt.datetime(2026, 12, 28, 23),
+                                                               dt.datetime(2026, 12, 28, 23))
+    assert sorted(Path(k).name for k in out) == ["dwd_Germany_PR_2026122823.txt", "dwd_Germany_TA_2026122823.txt",
+                                                 "dwd_Germany_UU_2026122823.txt"]
+    assert rows(out, "PR_2026122823.txt")["DWD03987"].value == "1013.8"      # P = sea level

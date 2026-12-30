@@ -68,8 +68,9 @@ def parse_stations(text: str) -> dict[str, tuple[float, float, float]]:
     return out
 
 
-def parse_product(data: bytes) -> list[dict]:
-    """Rows of the produkt_*.txt inside a station zip (columns stripped, -999 -> None)."""
+def parse_product(data: bytes, lo: str | None = None, hi: str | None = None) -> list[dict]:
+    """Rows of the produkt_*.txt inside a station zip (columns stripped, -999 -> None); only rows with
+    lo <= MESS_DATUM <= hi (strings of the file's own length, compared as text) when given."""
     with zipfile.ZipFile(io.BytesIO(data)) as z:
         member = next((m for m in z.namelist() if m.startswith("produkt_")), None)
         if member is None:
@@ -84,6 +85,10 @@ def parse_product(data: bytes) -> list[dict]:
         vals = [v.strip() for v in line.split(";")]
         if len(vals) < len(head) - 1:
             continue
+        if lo is not None:
+            m = vals[1]
+            if m < lo[:len(m)] or m > hi[:len(m)]:
+                continue
         r = {}
         for k, v in zip(head, vals):
             if k == "eor":
@@ -131,7 +136,7 @@ class Dwd:
             self._stations[path] = st
         return self._stations[path]
 
-    def zips(self, path: str, only=None) -> tuple[dict, list]:
+    def zips(self, path: str, only=None, lo: str | None = None, hi: str | None = None) -> tuple[dict, list]:
         """(stations, [(id, rows)]) of all station zips in a folder, in parallel."""
         names = self.folder(path)
         st = self.stations(path, names)
@@ -152,7 +157,7 @@ class Dwd:
                     tmp.write_bytes(data)
                     tmp.replace(f)
             try:
-                return station_of(n), parse_product(data)
+                return station_of(n), parse_product(data, lo, hi)
             except (zipfile.BadZipFile, KeyError, ValueError) as exc:
                 log.warning("DWD %s/%s: %s", path, n, exc)
                 return station_of(n), []
@@ -208,34 +213,46 @@ class Dwd:
     # ---------------------------------------------------------------- hourly products
     def hourly_products(self, a: dt.datetime, b: dt.datetime, period: str = "recent",
                         codes=("TA", "UU", "PR", "FF", "DD", "RR_1"), only=None) -> dict:
-        """Hours a..b from hourly/<product>/<period> (recent: catch-up; historical: back-fill)."""
-        rows = defaultdict(list)
+        """Hours a..b from hourly/<product>/<period> (recent: catch-up; historical: back-fill). Values are
+        kept as plain numbers and written after each product (a year of hourly RR is ~13 M values)."""
+        summary = {}
         for prod, cols in HOURLY.items():
             want = {c: k for c, k in cols.items() if k in codes}
             if not want:
                 continue
-            st, data = self.zips(f"hourly/{prod}/{period}", only=only)
+            st, data = self.zips(f"hourly/{prod}/{period}", only=only, lo=f"{a:%Y%m%d%H}", hi=f"{b:%Y%m%d%H}")
+            vals = defaultdict(dict)          # (code, hour) -> {sid: value}
             for sid, recs in data:
+                if sid not in st:
+                    continue
                 for r in recs:
                     t = stamp(r["MESS_DATUM"])
                     if a <= t <= b:
                         for col, code in want.items():
-                            if (rw := self.row(st, sid, code, r.get(col))):
-                                rows[(code, t)].append(rw)
-        return self._write_hourly(rows)
+                            v = r.get(col)
+                            if v is not None:
+                                vals[(code, t)][sid] = v
+            del data
+            for (code, t), by in sorted(vals.items()):
+                rr = [self.row(st, sid, code, v) for sid, v in by.items()]
+                path = hourly_path(self.cfg, self.stream, code, t)
+                summary[str(path)] = (len(rr), update_station_file(path, rr))
+        return summary
 
     # ---------------------------------------------------------------- daily
     def daily(self, d0: dt.date, d1: dt.date, period: str = "recent", codes=DAILY_CODES, only=None) -> dict:
         """CASE days d0..d1: RR (D+1 <- RS/RSK of D) and TAM (TMK)."""
         rows = defaultdict(dict)       # (code, day) -> {sid: Row}
         if "RR" in codes:
-            st, data = self.zips(f"daily/more_precip/{period}", only=only)
+            st, data = self.zips(f"daily/more_precip/{period}", only=only,
+                                 lo=f"{d0 - dt.timedelta(days=1):%Y%m%d}", hi=f"{d1:%Y%m%d}")
             for sid, recs in data:
                 for r in recs:
                     day = stamp(r["MESS_DATUM"]).date() + dt.timedelta(days=1)
                     if d0 <= day <= d1 and (rw := self.row(st, sid, "RR", r.get("RS"))):
                         rows[("RR", day)][rw.sourceId] = rw
-        st, data = self.zips(f"daily/kl/{period}", only=only)
+        st, data = self.zips(f"daily/kl/{period}", only=only,
+                             lo=f"{d0 - dt.timedelta(days=1):%Y%m%d}", hi=f"{d1:%Y%m%d}")
         for sid, recs in data:
             for r in recs:
                 t = stamp(r["MESS_DATUM"]).date()

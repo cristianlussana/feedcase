@@ -222,15 +222,20 @@ def test_density_table(tmp_path):
                         [Row.from_values(f"IT{k}", 9 + k / 10, 45, 100, 5.0) for k in range(4)])
     update_station_file(hourly_path(cfg, "frost", "TA", T), [Row.from_values("A", 10.0, 60.0, 1, 1.0)])
     update_station_file(hourly_path(cfg, "smhi", "TA", T), [Row.from_values("B", 10.001, 60.002, 1, 1.0),
-                                                              Row.from_values("C", 15.0, 60.0, 1, 1.0)])
+                                                              Row.from_values("C", 15.0, 60.0, 1, 1.0),
+                                                              Row.from_values("S", 15.0, 78.0, 1, 1.0)])
 
     class Geo:
         def countries_by_name(self, names):
             return {"italy": box(6, 36, 19, 47)}
 
         def countries(self):
-            return {"Norway": box(4, 58, 12, 71), "Sweden": box(12.0001, 55, 24, 69)}
+            from shapely.geometry import MultiPolygon
+            # Norway with "Svalbard" (cut off: its station does not count)
+            return {"Norway": MultiPolygon([box(4, 58, 12, 71), box(10, 77, 20, 80)]),
+                    "Sweden": box(12.0001, 55, 24, 69)}
     t, shapes = density_table(cfg, Geo(), {"italiameteo": "italiameteo_Italy"}, "TA", T)
     n = dict(zip(t["country"], t["stations"]))
     assert n == {"italy": 4, "norway": 1, "sweden": 1}     # A and B are the same place
     assert set(t["group"]) == {"europe", "nordic"} and (t["density"] > 0).all()
+    assert shapes["norway"].bounds[3] <= 71.5

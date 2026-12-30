@@ -90,7 +90,12 @@ def density_table(cfg, geo, provs: dict, element: str, T: dt.datetime) -> tuple[
     from .geo import NORDIC, area_km2
     nations = {p: cfg.nation(p) for p in provs}
     shapes = geo.countries_by_name(sorted(set(nations.values())))
-    nordic_shapes = {name.lower(): g for name, g in geo.countries().items()} if hasattr(geo, "countries") else {}
+    # Nordic countries: mainland only (Svalbard and Jan Mayen are cut off, so Norway's area and density
+    # are those of the whole mainland, comparable with the fylke map)
+    from shapely.geometry import box
+    main = box(-6.0, 53.0, 33.0, 71.5)
+    nordic_shapes = ({name.lower(): g.intersection(main) for name, g in geo.countries().items()}
+                     if hasattr(geo, "countries") else {})
     rows = []
     count = {}
     for p, pre in provs.items():

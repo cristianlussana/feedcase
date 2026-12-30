@@ -177,6 +177,9 @@ Own cycles (peculiar API, decided 29 Dec 2026): `it_hourly` (minutes 24 and 54, 
 - The last 10 days need no login. Older data (archive back-fill) log in with the MeteoHub account:
   `~/.config/case3/italiameteo.cfg`, chmod 600, lines `username=` and `password=`; the token is kept in
   memory only and nothing of it is logged.
+- PR: the networks send only station pressure (B10004, Dec 2026), so no PR is written (CASE PR =
+  sea level). Precipitation comes as 1-, 5-, 10- or 60-min sums depending on the network; each
+  request starts at H-1:01 so every period of the first hour is included.
 - 10-minute values in SI units. Hour H = period (H-1, H]: TA (B12101, K → °C), UU (B13003), PR (B10051,
   sea level, Pa → hPa), FF (B11002), DD (B11001) at H:00; FG (B11041) maximum and RR_1 (B13011) sum of
   the values that tile the hour (incomplete hours are not written). `rel = 0` values are dropped.

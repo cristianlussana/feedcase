@@ -39,6 +39,9 @@ REPLY = {"descr": {}, "data": [
          vals("B13011", "1,0,600", [(f"2026-12-28T{h}:00", 0.2, 1) for h in
                                     ("11:10", "11:20", "11:30", "11:40", "11:50", "12:00")]
               + [("2026-12-28T12:10:00", 0.4, 1)], lev="1,0,0,0"),
+         # 5-min sums (as some dpcn networks): twelve values 12:05..13:00 -> 13 complete
+         vals("B13011", "1,0,300", [(f"2026-12-28T{(12 + (m // 60)):02d}:{m % 60:02d}:00", 0.1, 1)
+                                    for m in range(5, 65, 5)], lev="1,0,0,0"),
          vals("B10051", "254,0,0", [("2026-12-28T12:00:00", 101325.0, 1)], lev="101,0,0,0"),
          vals("B11041", "2,0,3600", [("2026-12-28T12:00:00", 7.24, 1)], lev="103,10000,0,0")]},
     {"stat": {"lat": 45.71853, "lon": 9.10037, "net": "dpcn-lombardia", "details": []},
@@ -65,13 +68,13 @@ def test_hourly_live(cfg):
     assert ta["ITdpcn-lombardia_457185_91004"].z == "NA"       # no B07030, no DEM
     assert not any(k.endswith("TA_2026122813.txt") for k in out)  # rel = 0 dropped
     assert rows(out, "RR_1_2026122812.txt")[sid].value == "1.2"  # six 10-min sums
-    assert not any(k.endswith("RR_1_2026122813.txt") for k in out)  # incomplete hour
+    assert rows(out, "RR_1_2026122813.txt")[sid].value == "1.2"  # 5-min sums complete; 10-min not
     assert rows(out, "PR_2026122812.txt")[sid].value == "1013.3"
     assert rows(out, "FG_2026122812.txt")[sid].value == "7.2"
     assert "/eu/italy/raw/hour01/2026/12/28/" in next(iter(out))
     q = calls[0]["q"]
     assert calls[0]["networks"] == "dpcn-lombardia"
-    assert q == "reftime: >=2026-12-28 11:10,<=2026-12-28 13:00;license:CCBY_COMPLIANT"
+    assert q == "reftime: >=2026-12-28 11:01,<=2026-12-28 13:00;license:CCBY_COMPLIANT"
 
 
 class Session:

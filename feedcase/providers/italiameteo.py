@@ -13,7 +13,8 @@ API (https://meteohub.agenziaitaliameteo.it, project doc case_v3_eu_design.md):
 CASE v3 elements (time convention of decision D, hour H = the period (H-1, H]):
     TA    B12101 instantaneous (trange 254) at H:00, K -> degC
     UU    B13003 instantaneous at H:00, %
-    PR    B10051 (pressure reduced to sea level) instantaneous at H:00, Pa -> hPa
+    PR    B10051 (pressure reduced to sea level) instantaneous at H:00, Pa -> hPa; in Dec 2026 the
+          networks send only station pressure (B10004), so no PR is written (CASE PR = sea level)
     FF/DD B11002 / B11001 at H:00 (instantaneous or the 10-min mean ending at H:00)
     FG    B11041 maximum (trange 2) over (H-1, H]: periods must cover the whole hour
     RR_1  B13011 accumulation (trange 1) over (H-1, H]: periods must cover the whole hour
@@ -159,7 +160,8 @@ class ItaliaMeteo:
         if a < now - dt.timedelta(days=ARCHIVE_DAYS):
             self.login()
         rows = defaultdict(list)
-        q0 = a - dt.timedelta(minutes=50)
+        # from H-1:01: sums/maxima of hour a may come as 1-, 5-, 10-, 30- or 60-min periods
+        q0 = a - dt.timedelta(minutes=59)
         for net in self.networks:
             s = q0
             while s <= b:

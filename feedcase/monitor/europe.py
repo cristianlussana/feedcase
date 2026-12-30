@@ -3,7 +3,7 @@ Estonia, later Germany, Italy, …), kept apart from the Nordic streams (decisio
 
 Tables eu_hour01_YYYYMM.csv, eu_day_YYYYMM.csv, eu_fresh_YYYYMM.csv (same format as the main
 ones); figures eu_heat_hourly_<p>.png, eu_heat_daily_<p>.png, eu_jobs.png, eu_freshness_TA.png,
-eu_map_streams.png, eu_map_TA.png. No CASE v2 comparison (CASE v2 has none of these streams).
+eu_map_streams.png, eu_map_TA.png, eu_map_RR.png (daily RR 06to06 of yesterday). No CASE v2 comparison (CASE v2 has none of these streams).
 """
 
 from __future__ import annotations
@@ -78,9 +78,37 @@ def figures(cfg, s, geo, now: dt.datetime, jobs: pd.DataFrame, provider_status) 
                                      st, out, "eu_map_streams.png"))
     written.append(plots.map_values(ta, f"European streams: TA {T:%Y-%m-%d %H} UTC", "°C", geo, st, out,
                                     "eu_map_TA.png", cmap="RdBu_r", center=0.0, extent=ext))
+    D = now.date() - dt.timedelta(days=1)
+    rr = daily_rr(cfg, provs, D)
+    for x in status:
+        n = int((rr["provider"] == x["provider"]).sum())
+        x["lines"] = list(x["lines"]) + [f"daily RR {D:%d %b} (06to06): {n} stations"]
+    vmax = max(5.0, float(rr["value"].quantile(0.98))) if rr["value"].notna().any() else 5.0
+    written.append(plots.map_values(rr, f"Daily RR {D} (06→06 UTC; DWD official)", "mm", geo, st, out,
+                                    "eu_map_RR.png", cmap="Blues", vmin=0, vmax=vmax,
+                                    extent=extent_of(pd.concat([ta, rr], ignore_index=True))))
     for el in ("TA", "RR_1"):
         written.append(density_map(cfg, geo, provs, el, T, st, out))
     return written, status
+
+
+# daily RR on the CASE standard window 06->06 (end day): the stream's window file from hourly RR_1,
+# or its official daily file where that already has this period (DWD: RS shifted +1 day, more stations)
+OFFICIAL_RR = ("dwd",)
+
+
+def daily_rr(cfg, provs: dict, D: dt.date) -> pd.DataFrame:
+    frames = []
+    for p, pre in provs.items():
+        folder = cfg.folder("day", D, p)
+        names = ([f"{pre}_RR_{D:%Y%m%d}.txt"] if p in OFFICIAL_RR else []) + [f"{pre}_RR_06to06_{D:%Y%m%d}.txt"]
+        for name in names:
+            df = read_stations(folder / name)
+            if df is not None:
+                frames.append(df.assign(provider=p))
+                break
+    return (pd.concat(frames, ignore_index=True) if frames else
+            pd.DataFrame(columns=["sourceId", "lon", "lat", "z", "value", "provider"]))
 
 
 NORDIC_STREAMS = ("frost", "fmi", "smhi", "dmi")

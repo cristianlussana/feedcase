@@ -185,7 +185,7 @@ def test_full_run_draws_everything(cfg, tmp_path):
     page = (out / "index.html").read_text()
     assert "heat_hourly_smhi.png" in page and "CASE v3 monitor" in page
     assert "PWS (private weather stations)" in page and "heat_hourly_pws" not in page
-    assert "Europe (lower-priority national streams)" in page and "eu_jobs.png" in page and "eu_map_density_RR_1.png" in page
+    assert "Europe (lower-priority national streams)" in page and "eu_jobs.png" in page and "eu_map_density_RR_1.png" in page and "eu_map_RR.png" in page
     assert "src='heat_hourly_lt.png'" not in page and "eu_heat_hourly_lt.png" in page
     assert all(ord(ch) < 128 for ch in page)
     assert (Path(cfg.paths["root"]) / "monitor/pws_day_202612.csv").is_file()
@@ -273,3 +273,24 @@ def test_europe_stream_styles(tmp_path):
     (tmp_path / "st").mkdir()
     (tmp_path / "out").mkdir()
     assert plots.jobs_figure(jobs, 100, tmp_path / "st", tmp_path / "out", "eu_jobs.png").is_file()
+
+
+def test_eu_daily_rr(tmp_path):
+    """Europe RR map: 06to06 window files, DWD's official daily file first; UK 09to09 never used."""
+    import datetime as dt
+    from feedcase.config import load_config
+    from feedcase.monitor.europe import daily_rr
+    from feedcase.names import daily_path
+    from feedcase.stationfile import Row, update_station_file
+    cfg = load_config(ROOT / "config" / "case_v3_storeB.toml")
+    cfg.override_paths([f"root={tmp_path}/case_real_v3"])
+    D = dt.date(2026, 12, 29)
+    put = lambda p, w, n: update_station_file(daily_path(cfg, p, "RR", D, w),  # noqa: E731
+                                              [Row.from_values(f"{p}{k}", 10, 50, 1, 1.0) for k in range(n)])
+    put("dwd", None, 5)
+    put("dwd", "06to06", 3)
+    put("ukmo", "09to09", 7)
+    put("ukmo", "06to06", 2)
+    put("lt", "06to06", 4)
+    rr = daily_rr(cfg, {"dwd": "dwd_Germany", "ukmo": "ukmo_UK", "lt": "lt_Lithuania"}, D)
+    assert rr.groupby("provider").size().to_dict() == {"dwd": 5, "lt": 4, "ukmo": 2}

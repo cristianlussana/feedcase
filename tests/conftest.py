@@ -32,11 +32,13 @@ def pytest_configure(config):
 
 
 PRODUCTION_V2 = "/lustre/storeB/project/metkl/senorge2/case/case_real_v2"
+# the real MET Nordic station files (PWS): the daily cycles in the tests read them on PPI
+PRODUCTION_PWS = ("/lustre/arkivB/", "/lustre/storeB/project/metkl/klinogrid/")
 
 
 @pytest.fixture(autouse=True)
 def _no_real_case_v2(monkeypatch, tmp_path):
-    """Never read the real CASE v2 tree in a test (on PPI it exists, and scanning it made the cycle
+    """Never read the real CASE v2 tree or the real PWS station files in a test (on PPI it exists, and scanning it made the cycle
     tests slow and dependent on real data): [compare] v2_root at its production value -> an empty
     folder of the test. Tests that need CASE v2 files set their own v2_root."""
     from feedcase.config import Config
@@ -46,5 +48,8 @@ def _no_real_case_v2(monkeypatch, tmp_path):
         v = orig(self, section, key, default)
         if section == "compare" and key == "v2_root" and str(v).rstrip("/") == PRODUCTION_V2:
             return str(tmp_path / "no_case_v2")
+        if section == "pws" and key in ("ta", "rr") and isinstance(v, list) and any(
+                str(x).startswith(PRODUCTION_PWS) for x in v):
+            return [str(tmp_path / "no_pws" / f"obs_{key}_%Y%m%dT%HZ.txt")]
         return v
     monkeypatch.setattr(Config, "get", get)

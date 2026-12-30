@@ -28,6 +28,8 @@ ee = "ee_Estonia"
 italiameteo = "italiameteo_Italy"
 dwd = "dwd_Germany"
 ukmo = "ukmo_UK"
+ea = "ea_England"
+sepa = "sepa_Scotland"
 
 [eu]
 # European streams: data under {root}/eu/<nation>/raw/{hour01,day,month} (lowercase English;
@@ -38,6 +40,8 @@ ee = "estonia"
 italiameteo = "italy"
 dwd = "germany"
 ukmo = "uk"
+ea = "uk"
+sepa = "uk"
 
 [lt]
 # LHMT open data API (feedcase/providers/baltic.py, docs/providers.md); no key
@@ -85,6 +89,16 @@ credentials = "~/.config/case3/metoffice_datahub.cfg"
 # UK with the Channel Islands (the bucket also has Gibraltar, Cyprus, the Falklands, ...)
 bbox = [-11, 49, 3, 61.5]
 parallel = 8
+
+[ea]
+# Environment Agency rain gauges, England (feedcase/providers/ukrain.py, docs/providers.md), no key
+live_url = "https://environment.data.gov.uk/flood-monitoring"
+archive_url = "https://environment.data.gov.uk/hydrology"
+
+[sepa]
+# Scottish Environment Protection Agency rain gauges, no key (5000 credits per day, 1 per 1000 values)
+url = "https://timeseries.sepa.org.uk/KiWIS/KiWIS"
+days_per_request = 10
 
 [dmi]
 # DMI open data metObs (raw observations), no key; see feedcase/providers/dmi.py and the
@@ -140,7 +154,7 @@ minfrac_rr = 0.98
 [cycle]
 # feedcase cycle hourly|catchup|daily|dailylate|monthly|eu_hourly|eu_catchup (docs/operations.md)
 # lower-priority European streams: own cycles eu_hourly (H-2..H) / eu_catchup (72 h), lock "eu"
-eu_providers = ["lt", "lv", "ee", "dwd", "ukmo"]
+eu_providers = ["lt", "lv", "ee", "dwd", "ukmo", "ea", "sepa"]   # ea: only the run after minute 30
 eu_hourly_hours = 3
 ukmo_hourly_hours = 5     # eu_hourly, Met Office: H-4..H (its files come ~2 h after the hour)
 eu_catchup_hours = 72
@@ -338,6 +352,9 @@ daily = [
   { provider = "ukmo", input = "TA", fun = "max", end_hour = 18, out = "TAX", frac = 0.9 },
   { provider = "ukmo", input = "TA", fun = "min", end_hour = 18, out = "TAN", frac = 0.9 },
   { provider = "ukmo", input = "TA", fun = "mean", end_hour = 0, out = "TAM", frac = 0.9 },
+  # UK rain gauges (EA, SEPA): only precipitation; their own daily totals are RR_09to09 files
+  { provider = "ea", input = "RR_1", fun = "sum", end_hour = 6, out = "RR", frac = 0.9 },
+  { provider = "sepa", input = "RR_1", fun = "sum", end_hour = 6, out = "RR", frac = 0.9 },
   # Italy (ItaliaMeteo, 29 Dec 2026): window files from the hourly TA and RR_1, as lt
   { provider = "italiameteo", input = "TA", fun = "mean", end_hour = 6, out = "TAMRR", frac = 0.9 },
   { provider = "italiameteo", input = "TA", fun = "max", end_hour = 6, out = "TAXRR", frac = 0.9 },
@@ -438,5 +455,7 @@ elevation_bands = [0, 100, 300, 500, 800, 1200]
 providers = ["frost_Norway", "fmi_Finland", "smhi_Sweden", "dmi_Denmark"]
 # European streams ([eu] table) get their own "Europe" section (tables eu_*.csv, figures eu_*.png)
 # hours added to the freshness limits (warning 3 h, critical 6 h) of a stream whose source is slow
-eu_extra_lag_h = { ukmo = 2 }
+eu_extra_lag_h = { ukmo = 2, ea = 1 }
+# element of the status (default TA)
+eu_status_element = { ea = "RR_1", sepa = "RR_1" }
 eu_expected_jobs = 100    # 48 eu_hourly + 2 eu_catchup + 48 it_hourly + 2 it_catchup

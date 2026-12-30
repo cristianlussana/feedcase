@@ -251,3 +251,25 @@ def test_status_extra_lag():
     assert provider_status("ukmo", hourly, pd.DataFrame(), fresh, [], now, extra_lag=2)["level"] == "ok"
     fresh["lag_h"] = 8.5
     assert provider_status("ukmo", hourly, pd.DataFrame(), fresh, [], now, extra_lag=2)["level"] == "critical"
+
+
+def test_europe_stream_styles(tmp_path):
+    """Streams drawn together: the same colour only within a nation, and then another marker and hatch.
+    The jobs figure works with more streams than validated colours."""
+    from feedcase.monitor import plots
+    from feedcase.monitor.europe import eu_providers
+    c = load_config(CONFIG)
+    provs = list(eu_providers(c))
+    assert len(provs) > len(plots.SERIES)
+    for i, p in enumerate(provs):
+        assert p in plots.PROVIDER_COLOR
+        for q in provs[:i]:
+            a, b = plots.provider_style(p), plots.provider_style(q)
+            if a[0] == b[0]:
+                assert c.nation(p) == c.nation(q) and a[1] != b[1] and a[2] != b[2], (p, q)
+    t = pd.Timestamp("2026-12-30 09:09")
+    jobs = pd.DataFrame([{"start": t, "cycle": "eu_hourly", "secs": 60.0, "rc": 0, "provider": p,
+                          "ok": p != "sepa", "retry": 1} for p in provs])
+    (tmp_path / "st").mkdir()
+    (tmp_path / "out").mkdir()
+    assert plots.jobs_figure(jobs, 100, tmp_path / "st", tmp_path / "out", "eu_jobs.png").is_file()

@@ -237,3 +237,27 @@ the history (MIDAS Open) and the rain gauges of the Environment Agency and SEPA 
   (`[dem] file_global`, 1 km: rough on peaks and coasts). A new station gets `UKMO<name>` and a WARNING in the log.
 - `[dem] file_global` (GMTED2010, 30 arc-seconds, global) is used outside the MEPS grid by all European streams that
   take heights from the DEM.
+
+## UK rain gauges: Environment Agency (`ea`, England) and SEPA (`sepa`, Scotland), 30 Dec 2026
+
+Prefixes `ea_England` and `sepa_Scotland`, data under `case_real_v3/eu/uk` next to `ukmo_UK`, eu cycles, no key.
+Only precipitation. `feedcase/providers/ukrain.py`.
+
+- **EA**: 15-minute totals, stamp = end of the period. RR_1 = the four totals of the hour, all four needed.
+  Live service (`flood-monitoring`, ~850 gauges with 15-minute totals) in `eu_hourly`, only in the run after minute 30,
+  because a whole day must be asked (~30 MB); it rewrites all hours of today, so late values get in.
+  `eu_catchup`: last 72 h from the live service and the archive service (`hydrology`, ~780 gauges with a quality flag);
+  the archive wins, values flagged Suspect or Missing are left out. Values already written by a live run are not
+  removed when the archive flags them later.
+- **SEPA** (KiWIS, 5000 credits per day; a 72 h request ~22): hourly totals of ~280 gauges in one request, stamp = end.
+- Values below 0 or above 60 mm in 15 minutes, 120 mm in 1 hour, 400 mm in 1 day are dropped (the EA live service has
+  values up to 2e7 mm).
+- Daily: `RR_06to06` from the hourly files (`[aggregate]`). The agencies' own daily totals are 09→09 UTC, dated by the
+  start day (checked 29 Dec 2026): written as `RR_09to09` of the next day (end-day label), kept apart because they do not
+  match the CASE window; EA only complete days. Last 10 days in every `eu_catchup`.
+- Ids `EA<stationReference>` (the same in both EA services) and `SEPA<station_no>`. Never change an id. Heights: DEM.
+  Some gauges are also in `ukmo_UK` or later in MIDAS under another id.
+- By hand and history: `feedcase download --provider ea --what hourly|daily --from … --to …` (archive service, one request
+  of ~17 MB per day; oldest gauge 1957) and `--provider sepa …` (10 days per request; ~220 credits per month).
+- Monitor: status from RR_1 (`eu_status_element`); one colour per nation, so all UK streams share one and differ by
+  marker or hatch (only 7 validated colours).

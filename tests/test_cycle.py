@@ -41,8 +41,8 @@ class Fake:
         if self.fail:
             raise RuntimeError(f"{self.name} is down")
 
-    def hourly(self, a, b):
-        self.calls.append((self.name, "hourly", a, b))
+    def hourly(self, a, b, *source):
+        self.calls.append((self.name, "hourly", a, b, *source))
         self._maybe_fail()
         out, h = {}, a
         while h <= b:
@@ -81,7 +81,7 @@ class Fake:
 
 
 def factories(calls, failing=(), stations=1):
-    return {n: (lambda cfg, n=n: Fake(cfg, n, calls, n in failing, stations)) for n in ("frost", "fmi", "smhi", "dmi", "lt", "lv", "ee", "italiameteo", "dwd", "ukmo")}
+    return {n: (lambda cfg, n=n: Fake(cfg, n, calls, n in failing, stations)) for n in ("frost", "fmi", "smhi", "dmi", "lt", "lv", "ee", "italiameteo", "dwd", "ukmo", "ea", "sepa")}
 
 
 def test_days_touched():
@@ -217,8 +217,8 @@ def test_eu_cycles_apart(cfg):
     assert not {"lt", "lv", "ee"} & {c[0] for c in calls}
     calls.clear()
     Cycle(cfg, "eu_hourly", NOW, factories(calls)).run()
-    assert [c[0] for c in calls] == ["lt", "lv", "ee", "dwd", "ukmo"]
-    ukmo = calls[-1]
+    assert [c[0] for c in calls] == ["lt", "lv", "ee", "dwd", "ukmo", "sepa"]      # ea: not before minute 30
+    ukmo = calls[4]
     assert (ukmo[3] - ukmo[2]) == dt.timedelta(hours=4) and ukmo[3] == calls[0][3]      # H-4..H
     assert LOCK_GROUP["eu_hourly"] == LOCK_GROUP["eu_catchup"] == "eu"
     assert "italiameteo" not in {c[0] for c in calls}
@@ -235,3 +235,27 @@ def test_eu_cycles_apart(cfg):
     Cycle(cfg, "it_hourly", NOW, factories(calls)).run()
     assert [c[0] for c in calls] == ["italiameteo"]
     assert LOCK_GROUP["it_hourly"] == LOCK_GROUP["it_catchup"] == "it"
+
+
+def test_uk_rain_gauges(cfg):
+    """EA once an hour (run after minute 30, today's hours); catch-up with the archive and the daily totals;
+    a run without ea does not count as a run with 0 stations."""
+    day = dt.datetime(2026, 12, 30)
+    calls = []
+    for k in range(4):                                       # 12:09, 12:39, 13:09, 13:39; ea is down
+        Cycle(cfg, "eu_hourly", day + dt.timedelta(hours=12, minutes=9 + 30 * k),
+              factories(calls, failing=("ea",))).run()
+    ea = [c for c in calls if c[0] == "ea"]
+    assert [c[2:] for c in ea] == [(day + dt.timedelta(hours=1), day + dt.timedelta(hours=h)) for h in (12, 13)]
+    root = Path(cfg.paths["root"])
+    text = "".join(p.read_text() for p in root.rglob("ALERT_*"))      # (the fakes write TA only: others alert)
+    assert " ea RR_1" not in text                            # two failed runs, two runs without ea
+    Cycle(cfg, "eu_hourly", day + dt.timedelta(hours=14, minutes=39), factories(calls, failing=("ea",))).run()
+    alert = next(root.rglob("ALERT_*")).read_text()
+    assert " ea RR_1" in alert
+    calls.clear()
+    Cycle(cfg, "eu_catchup", day + dt.timedelta(hours=2, minutes=50), factories(calls)).run()
+    ea = [c for c in calls if c[0] == "ea"]
+    assert ea[0][1] == "hourly" and ea[0][4] == "both" and ea[0][3] - ea[0][2] == dt.timedelta(hours=71)
+    assert ea[1] == ("ea", "daily", dt.date(2026, 12, 20), dt.date(2026, 12, 29))    # 09->09 of today not complete
+    assert [c[1] for c in calls if c[0] == "sepa"] == ["hourly", "daily"]

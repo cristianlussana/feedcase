@@ -44,7 +44,8 @@ EU_WATCH = {"lt": ("TA", "UU", "RR_1"),
             "lv": ("TA", "UU", "PR", "FF", "DD", "RR_1"),
             "ee": ("TA", "RR_1"),
             "dwd": ("TA", "UU", "FF", "RR_1"),
-            "ukmo": ("TA", "UU", "FF", "RR_1")}
+            "ukmo": ("TA", "UU", "FF", "RR_1"),
+            "ea": ("RR_1",), "sepa": ("RR_1",)}
 BALTIC = ("lt", "lv", "ee")
 # Italy (ItaliaMeteo) has its own cycles it_hourly / it_catchup and lock group "it" (decided 29 Dec 2026)
 IT_WATCH = {"italiameteo": ("TA", "RR_1")}
@@ -178,6 +179,9 @@ class Cycle:
         if name == "ukmo":
             from .providers.ukmo import make_ukmo
             return make_ukmo(self.cfg, http, make_dem(self.cfg))
+        if name in ("ea", "sepa"):
+            from .providers.ukrain import make_ukrain
+            return make_ukrain(name, self.cfg, http, make_dem(self.cfg))
         if name == "italiameteo":
             from .providers.italiameteo import ItaliaMeteo
             return ItaliaMeteo(self.cfg, http, make_dem(self.cfg))
@@ -269,7 +273,11 @@ class Cycle:
         for name in providers if providers is not None else self.opt("eu_providers", list(BALTIC)):
             if name not in self.cfg.providers:
                 continue
+            if name == "ea" and self.now.minute < 30:   # whole days only (~30 MB): once an hour
+                continue
             a2 = a
+            if name == "ea":     # the whole day is read anyway: late values of today's hours too
+                a2 = min(a, dt.datetime.combine(self.D, dt.time(1)))
             if name == "lv":     # the operational file holds 48 h; the archive only by hand
                 a2 = max(a, self.H - dt.timedelta(hours=int(self.cfg.get("lv", "oper_hours", 47)) - 1))
             if name == "ukmo":   # the value of H:00 is in a file that comes at about H+2 h
@@ -291,11 +299,30 @@ class Cycle:
 
     def run_eu_catchup(self):
         provs = [p for p in self.opt("eu_providers", list(BALTIC)) if p in self.cfg.providers]
-        self._eu(int(self.opt("eu_catchup_hours", 72)), [p for p in provs if p != "ukmo"])
+        self._eu(int(self.opt("eu_catchup_hours", 72)), [p for p in provs if p not in ("ukmo", "ea", "sepa")])
         if "dwd" in provs:
             self._dwd_catchup()
         if "ukmo" in provs:
             self._ukmo_catchup()
+        for p in ("ea", "sepa"):
+            if p in provs:
+                self._ukrain_catchup(p)
+
+    def _ukrain_catchup(self, name: str):
+        """UK rain gauges: the last 72 h (EA: live and archive with its quality flags) and the agency's own
+        daily totals 09->09 of the last days (a day only after 10 UTC, when it is complete)."""
+        nh = int(self.opt("eu_catchup_hours", 72))
+        a, b = self.H - dt.timedelta(hours=nh - 1), self.H
+        out = self.step(name, f"catchup {a:%Y-%m-%dT%H}..{b:%Y-%m-%dT%H}",
+                        lambda p: p.hourly(a, b, "both") if name == "ea" else p.hourly(a, b))
+        d1 = self.D if self.now.hour >= 10 else self.D - dt.timedelta(days=1)
+        d0 = d1 - dt.timedelta(days=int(self.opt("ukrain_daily_days", 10)) - 1)
+        self.step(name, f"daily {d0}..{d1}", lambda p: p.daily(d0, d1))
+        try:
+            aggregate_hours(self.cfg, name, {self._hour_of(path) for path in out} - {None})
+        except Exception as exc:
+            log.exception("%s %s aggregation failed: %s", self.name, name, exc)
+            self.results.append((name, "aggregation", "FAIL", 0, 0, 0, 0, 0))
 
     def _ukmo_catchup(self):
         """Met Office: station-hours of the files uploaded in the last 72 h (some come days late, so by
@@ -417,8 +444,8 @@ class Cycle:
         runs = int(self.opt("alert_runs", 3))
         lines = []
         for prov, codes in (watch or WATCH).items():
-            if prov not in self.cfg.providers:
-                continue
+            if prov not in self.cfg.providers or (watch is not None and prov not in out):
+                continue                       # (European streams: not part of this run)
             summary = out.get(prov, {})
             for code in codes:
                 n = sum(v[0] for k, v in summary.items()

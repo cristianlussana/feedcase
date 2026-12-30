@@ -23,7 +23,18 @@ MISSING = "#3a3a3a"
 PROVIDER_COLOR = {"frost": SERIES[0], "fmi": SERIES[1], "smhi": SERIES[2], "dmi": SERIES[3],
                   "lt": SERIES[4], "lv": SERIES[5], "ee": SERIES[6],
                   "italiameteo": SERIES[0], "dwd": SERIES[1],
-                  "ukmo": SERIES[2]}   # Europe section only: frost is never drawn there
+                  "ukmo": SERIES[2], "ea": SERIES[2], "sepa": SERIES[2]}   # one colour per nation (UK);
+                  # Europe section only: frost is never drawn there
+# streams of one nation share the colour and differ by marker (figures with points) or hatch (bars)
+PROVIDER_MARKER = {"ea": "s", "sepa": "^"}
+PROVIDER_HATCH = {"ea": "////", "sepa": "...."}
+
+
+def provider_style(p: str, i: int = 0) -> tuple[str, str, str]:
+    """Colour, marker and hatch of a stream (i: its position, for a stream without a fixed colour)."""
+    return PROVIDER_COLOR.get(p, SERIES[i % len(SERIES)]), PROVIDER_MARKER.get(p, "o"), PROVIDER_HATCH.get(p, "")
+
+
 # fixed colour per cycle (the main and the Europe jobs figures never share a cycle, so the
 # Europe cycles reuse the first slots; never more than the 7 validated colours)
 CYCLE_COLOR = {"hourly": SERIES[0], "catchup": SERIES[1], "daily": SERIES[2], "dailylate": SERIES[3],
@@ -219,13 +230,15 @@ def jobs_figure(jobs: pd.DataFrame, expected: int, staging: Path, out: Path, nam
         g = jd[jd["provider"] == p].groupby("day").agg(retry=("retry", "sum"),
                                                      fail=("ok", lambda s: int((~s).sum())))
         x = mdates.date2num(g.index) - 0.4 + width * (i + 0.5)
-        ax.bar(x, g["retry"], width=width, color=PROVIDER_COLOR.get(p, SERIES[i]), label=f"{p} retries")
+        color, _, hatch = provider_style(p, i)
+        ax.bar(x, g["retry"], width=width, color=color, hatch=hatch, edgecolor="white", linewidth=0,
+               label=f"{p} retries")
         f = g[g["fail"] > 0]
         if not f.empty:
             ax.scatter(mdates.date2num(f.index) - 0.4 + width * (i + 0.5), f["fail"], marker="x",
                        color=CRIT, s=40, lw=2, zorder=3)
     ax.set_title("Retries per provider and day (× = failed steps)")
-    ax.legend(loc="upper left", ncol=len(provs))
+    ax.legend(loc="upper left", ncol=min(len(provs), 5))
     _time_axis(ax, 14)
     fig.tight_layout()
     return save(fig, staging, out, name)
@@ -241,7 +254,8 @@ def freshness_figure(fresh: pd.DataFrame, element: str, staging: Path, out: Path
         return save(fig, staging, out, name)
     for p, g in d.groupby("provider"):
         g = g.sort_values("run")
-        ax.plot(g["run"], g["lag_h"], marker="o", ms=3, color=PROVIDER_COLOR.get(p, INK2), label=p)
+        ax.plot(g["run"], g["lag_h"], marker=PROVIDER_MARKER.get(p, "o"), ms=3,
+                color=PROVIDER_COLOR.get(p, INK2), label=p)
     ax.set_ylim(bottom=0)
     ax.set_ylabel("hours")
     ax.set_title(f"Age of the newest {element} hourly file at each monitor run (observation hour)")
@@ -539,14 +553,16 @@ def pws_map_prid(df: pd.DataFrame, names: dict, geo, title: str, staging: Path, 
 
 
 def map_streams(df: pd.DataFrame, title: str, geo, extent, staging: Path, out: Path, name: str) -> Path:
-    """Stations of several streams (column provider), one colour per stream."""
+    """Stations of several streams (column provider), one colour per stream (streams of one nation: one
+    colour, different markers)."""
     style()
     fig, ax = _map_fig(geo, title, extent)
     if df.empty:
         _empty(ax)
         return save(fig, staging, out, name)
     for i, (p, d) in enumerate(sorted(df.groupby("provider"))):
-        ax.scatter(d["lon"], d["lat"], s=14, color=PROVIDER_COLOR.get(p, SERIES[i % len(SERIES)]),
+        color, marker, _ = provider_style(p, i)
+        ax.scatter(d["lon"], d["lat"], s=14, color=color, marker=marker,
                    edgecolor="white", linewidth=0.3, zorder=3, label=f"{p} ({len(d)})", transform=_pc())
     ax.legend(loc="lower right", frameon=True, framealpha=0.9)
     return save(fig, staging, out, name)

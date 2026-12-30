@@ -187,6 +187,16 @@ def cmd_download(args: argparse.Namespace) -> int:
             summary = frost.daily(_date(args.date_from), _date(args.date_to or args.date_from))
         if frost.missing_location:
             print(f"Frost v1 stations without a location (not written): {sorted(frost.missing_location)}")
+    elif args.provider in ("ea", "sepa"):
+        # UK rain gauges; EA: --ea-source archive (default here: quality flags, whole history), live or both
+        from .cycle import make_dem
+        from .providers.ukrain import make_ukrain
+        p = make_ukrain(args.provider, cfg, http, make_dem(cfg))
+        if args.what == "hourly":
+            a, b = _hour(args.date_from), _hour(args.date_to or args.date_from)
+            summary = p.hourly(a, b, args.ea_source) if args.provider == "ea" else p.hourly(a, b)
+        else:
+            summary = p.daily(_date(args.date_from), _date(args.date_to or args.date_from))
     elif args.provider == "dwd":
         # DWD: --dwd-period now (10-min, today), recent (hourly/daily, ~550 days), historical
         # (one pass per year; zips kept in {root}/run/dwd_cache so each is downloaded once)
@@ -494,7 +504,9 @@ def main(argv: list[str] | None = None) -> int:
 
     d = sub.add_parser("download", help="download Frost v1, FMI or SMHI data (CASE v2 files)")
     d.add_argument("--config", required=True, help="TOML configuration file")
-    d.add_argument("--provider", required=True, choices=("frost", "fmi", "smhi", "dmi", "lt", "lv", "ee", "italiameteo", "dwd"))
+    d.add_argument("--provider", required=True, choices=("frost", "fmi", "smhi", "dmi", "lt", "lv", "ee", "italiameteo", "dwd", "ea", "sepa"))
+    d.add_argument("--ea-source", default="archive", choices=("live", "archive", "both"),
+                   help="ea: archive (default; quality flags, whole history), live or both")
     d.add_argument("--dwd-period", default="recent", choices=("now", "recent", "historical"),
                    help="dwd: now (10-min, today), recent (~550 days) or historical (back-fill)")
     d.add_argument("--pause", default=2.5, type=float,
@@ -563,7 +575,7 @@ def main(argv: list[str] | None = None) -> int:
     _setup_logging()
     if args.command == "aggregate" and args.date_to is None:
         args.date_to = args.date_from
-    if args.command == "download" and args.provider in ("frost", "fmi", "dmi", "lt", "lv", "ee", "italiameteo", "dwd") and not args.date_from:
+    if args.command == "download" and args.provider in ("frost", "fmi", "dmi", "lt", "lv", "ee", "italiameteo", "dwd", "ea", "sepa") and not args.date_from:
         p.error(f"{args.provider} downloads need --from")
     try:
         return args.func(args)

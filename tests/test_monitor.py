@@ -227,7 +227,9 @@ def test_density_table(tmp_path):
 
     class Geo:
         def countries_by_name(self, names):
-            return {"italy": box(6, 36, 19, 47)}
+            from shapely.geometry import MultiPolygon
+            # "Italy" with an overseas part (as Natural Earth's France): cut off
+            return {"italy": MultiPolygon([box(6, 36, 19, 47), box(-55, 2, -51, 6)])}
 
         def countries(self):
             from shapely.geometry import MultiPolygon
@@ -239,6 +241,7 @@ def test_density_table(tmp_path):
     assert n == {"italy": 4, "norway": 1, "sweden": 1}     # A and B are the same place
     assert set(t["group"]) == {"europe", "nordic"} and (t["density"] > 0).all()
     assert shapes["norway"].bounds[3] <= 71.5
+    assert shapes["italy"].bounds[0] >= 6
 
 
 def test_status_extra_lag():

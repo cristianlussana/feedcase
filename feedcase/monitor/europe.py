@@ -120,7 +120,11 @@ def density_table(cfg, geo, provs: dict, element: str, T: dt.datetime) -> tuple[
     (0.01 deg) counted once, because Frost, FMI, SMHI and DMI share some stations."""
     from .geo import NORDIC, area_km2
     nations = {p: cfg.nation(p) for p in provs}
-    shapes = geo.countries_by_name(sorted(set(nations.values())))
+    # European part only: Natural Earth's France has French Guiana, Reunion, ... (the mf stream is
+    # mainland + Corsica), so area and density would be wrong without the clip
+    from shapely.geometry import box as _box
+    europe = _box(-25.0, 34.0, 45.0, 72.0)
+    shapes = {n: g.intersection(europe) for n, g in geo.countries_by_name(sorted(set(nations.values()))).items()}
     # Nordic countries: mainland only (Svalbard and Jan Mayen are cut off, so Norway's area and density
     # are those of the whole mainland, comparable with the fylke map)
     from shapely.geometry import box

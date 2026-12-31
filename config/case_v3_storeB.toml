@@ -184,7 +184,7 @@ ukmo_hourly_hours = 5     # eu_hourly, Met Office: H-4..H (its files come ~2 h a
 eu_catchup_hours = 72
 mf_archive_hours = [14]    # eu_catchup, France: archive files only in this run (UTC; refreshed ~07 UTC)
 mf_daily_days = 10         # official daily values: the last 10 days, every day
-mf_archive_every_days = 7  # hourly archive (1.1 GB): every 7 days (14 = every two weeks) ...
+mf_archive_every_days = 1  # hourly archive (1.1 GB, ~3 min): every day ...
 mf_archive_back_days = 10  # ... the last 10 days (at least the days since the last round + 3)
 it_hourly_hours = 3
 it_catchup_hours = 72

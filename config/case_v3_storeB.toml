@@ -27,6 +27,7 @@ lv = "lv_Latvia"
 ee = "ee_Estonia"
 italiameteo = "italiameteo_Italy"
 dwd = "dwd_Germany"
+mf = "mf_France"
 ukmo = "ukmo_UK"
 ea = "ea_England"
 sepa = "sepa_Scotland"
@@ -39,6 +40,7 @@ lv = "latvia"
 ee = "estonia"
 italiameteo = "italy"
 dwd = "germany"
+mf = "france"
 ukmo = "uk"
 ea = "uk"
 sepa = "uk"
@@ -88,6 +90,16 @@ pause_seconds = 0.0
 # eu_hourly: 10-minute `now` files; eu_catchup: hourly `recent` (PR) + official daily (RR +1 day, TAM)
 url = "https://opendata.dwd.de/climate_environment/CDC/observations_germany/climate"
 threads = 4
+
+[mf]
+# Meteo-France (feedcase/providers/meteofrance.py, docs/providers.md). Live: Package Observations API v2, free key
+# (file with apikey = "...", chmod 600, never in the repo; the key lasts at most 3 years, the subscription on
+# portail-api.meteofrance.fr 2 years). Archive: data.gouv.fr, no key.
+api_url = "https://public-api.meteofrance.fr/public/DPPaquetObs/v2"
+credentials = "~/.config/case3/meteofrance.cfg"
+archive_url = "https://www.data.gouv.fr/api/1/datasets"
+# mainland France and Corsica
+bbox = [-5.5, 41.0, 10.0, 51.5]
 
 [ukmo]
 # Met Office live data (feedcase/providers/ukmo.py, docs/providers.md): 1-minute files of the AWS bucket
@@ -166,10 +178,14 @@ minfrac_rr = 0.98
 [cycle]
 # feedcase cycle hourly|catchup|daily|dailylate|monthly|eu_hourly|eu_catchup (docs/operations.md)
 # lower-priority European streams: own cycles eu_hourly (H-2..H) / eu_catchup (72 h), lock "eu"
-eu_providers = ["lt", "lv", "ee", "dwd", "ukmo", "ea", "sepa"]   # ea: only the run after minute 30
+eu_providers = ["lt", "lv", "ee", "dwd", "mf", "ukmo", "ea", "sepa"]   # ea: only the run after minute 30
 eu_hourly_hours = 3
 ukmo_hourly_hours = 5     # eu_hourly, Met Office: H-4..H (its files come ~2 h after the hour)
 eu_catchup_hours = 72
+mf_archive_hours = [14]    # eu_catchup, France: archive files only in this run (UTC; refreshed ~07 UTC)
+mf_daily_days = 10         # official daily values: the last 10 days, every day
+mf_archive_every_days = 7  # hourly archive (1.1 GB): every 7 days (14 = every two weeks) ...
+mf_archive_back_days = 10  # ... the last 10 days (at least the days since the last round + 3)
 it_hourly_hours = 3
 it_catchup_hours = 72
 hourly_hours = 3          # hourly: hours H-2..H
@@ -356,6 +372,15 @@ daily = [
   { provider = "dwd", input = "TA", fun = "max", end_hour = 18, out = "TAX", frac = 0.9 },
   { provider = "dwd", input = "TA", fun = "min", end_hour = 18, out = "TAN", frac = 0.9 },
   { provider = "dwd", input = "TA", fun = "mean", end_hour = 0, out = "TAM", frac = 0.9 },
+  # France (Meteo-France, 31 Dec 2026): TAX/TAN from the hourly extremes tx/tn (TAX_1/TAN_1), as Latvia; the official
+  # daily RR, TAN, TAM and TAXRR are separate window-free files
+  { provider = "mf", input = "TA", fun = "mean", end_hour = 6, out = "TAMRR", frac = 0.9 },
+  { provider = "mf", input = "TAX_1", fun = "max", end_hour = 6, out = "TAXRR", frac = 0.9 },
+  { provider = "mf", input = "TAN_1", fun = "min", end_hour = 6, out = "TANRR", frac = 0.9 },
+  { provider = "mf", input = "RR_1", fun = "sum", end_hour = 6, out = "RR", frac = 0.9 },
+  { provider = "mf", input = "TAX_1", fun = "max", end_hour = 18, out = "TAX", frac = 0.9 },
+  { provider = "mf", input = "TAN_1", fun = "min", end_hour = 18, out = "TAN", frac = 0.9 },
+  { provider = "mf", input = "TA", fun = "mean", end_hour = 0, out = "TAM", frac = 0.9 },
   # UK (Met Office): as Germany
   { provider = "ukmo", input = "TA", fun = "mean", end_hour = 6, out = "TAMRR", frac = 0.9 },
   { provider = "ukmo", input = "TA", fun = "max", end_hour = 6, out = "TAXRR", frac = 0.9 },

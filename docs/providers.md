@@ -210,6 +210,41 @@ Runs in the eu cycles (`[cycle] eu_providers`).
 - History: `feedcase download --provider dwd --what hourly|daily --dwd-period historical --from … --to …`
   (one pass per year; zips kept in `case_real_v3/run/dwd_cache`, so each is downloaded once).
 
+## France: Météo-France (`mf`, 31 Dec 2026)
+
+Prefix `mf_France`, data under `case_real_v3/eu/france`, Europe section of the monitor, eu cycles. Mainland France and
+Corsica. `feedcase/providers/meteofrance.py`; step 0 on PPI 31 Dec 2026 (`case3_france_step0.py`).
+
+- **Live**: Package Observations API **v2** (`DPPaquetObs`, not `DPObs`), free key in `[mf] credentials` (`apikey = "..."`,
+  chmod 600). One request per hour of data, all stations; values 2–3 minutes after the hour; at most 24 h back. The key
+  lasts at most 3 years, the subscription on portail-api.meteofrance.fr 2 years ("Renouveler"): after that HTTP 401 or 403,
+  the `mf` steps fail and ALERT lines come.
+- **Archive**: "Données climatologiques de base" on data.gouv.fr (no key, Licence Ouverte 2.0), one csv.gz per department and period,
+  main and complementary stations (these mostly rain only). Files are looked up through the data.gouv.fr API, never by name:
+  the period in the name changes every January. Quality code 2 (doubtful) is left out; a value already written by a live run
+  is replaced by the archive's value but not removed.
+
+| CASE | live | archive |
+|---|---|---|
+| TA, UU, FF, DD | t, u, ff, dd | T, U, FF, DD |
+| PR (sea level) | pmer (~170 stations) | PMER |
+| FG | raf | FXI3S (3-s gust, Météo-France's reference since 16 June 2026; not FXI) |
+| RR_1 | rr1 (−0.1 → 0) | RR1 |
+| TAX_1, TAN_1 | tx, tn | TX, TN (extremes within the hour) |
+
+- `eu_hourly`: H−2..H (4 requests). `eu_catchup`: live again H−23..H; in the 14:50 run also the official daily values of the last
+  10 days (~43 MB) and, every `mf_archive_every_days` = 7 days, the hourly archive of the last 10 days (~1.1 GB; the day of the
+  last good round is in `run/mf_archive_last.txt`; delete that file to have it in the next 14:50 run).
+- **Daily, converted to the CASE day definitions** (period check 31 Dec 2026): `mf_France_RR` = RR of the day before (06→06),
+  `mf_France_TAN` = TN (18→18), `mf_France_TAM` = TM (00→00), `mf_France_TAXRR` = TX of the day before (06→06). Météo-France's TX
+  is not 18→18, so it is never written as TAX: TAX comes only from the hourly extremes (`TAX_18to18`).
+- Window files from the hourly files (`[aggregate]`), TAX/TAN/TAXRR/TANRR from TAX_1/TAN_1 (as Latvia).
+- Id `MF<8-digit number>` (leading zero kept; Météo-France renumbered stations on 16 April 2026). Heights from the sources, else DEM.
+- Values as delivered, no range checks.
+- History: `feedcase download --provider mf --what daily|hourly --from … --to …`, then `feedcase aggregate` and `feedcase monthly`.
+  Every period is downloaded once and split into `run/mf_cache/<kind>_<period>_<date>/` (one file per month or year); remove
+  `run/mf_cache` at the end. Hourly: ~79 000 files per year. `--mf-source live`: hours from the live API by hand.
+
 ## UK: Met Office (`ukmo`, 30 Dec 2026)
 
 Prefix `ukmo_UK`, data under `case_real_v3/eu/uk`, Europe section of the monitor, eu cycles. Live data only;

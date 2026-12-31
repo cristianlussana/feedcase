@@ -100,7 +100,11 @@ class Geo:
         for r in shp.Reader(str(p)).records():
             nm = str(r.attributes.get("NAME", "")).lower()
             if nm in want:
-                out[want[nm]] = r.geometry
+                g = r.geometry
+                if want[nm] == "france":               # without the overseas departments (area, map extent)
+                    from shapely.geometry import box
+                    g = g.intersection(box(-6.0, 41.0, 10.0, 51.5))
+                out[want[nm]] = g
         return out
 
     # -------------------------------------------------- maps

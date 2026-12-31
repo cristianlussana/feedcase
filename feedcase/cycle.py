@@ -44,6 +44,7 @@ EU_WATCH = {"lt": ("TA", "UU", "RR_1"),
             "lv": ("TA", "UU", "PR", "FF", "DD", "RR_1"),
             "ee": ("TA", "RR_1"),
             "dwd": ("TA", "UU", "FF", "RR_1"),
+            "mf": ("TA", "UU", "PR", "FF", "FG", "RR_1", "TAX_1"),
             "ukmo": ("TA", "UU", "FF", "RR_1"),
             "ea": ("RR_1",), "sepa": ("RR_1",)}
 BALTIC = ("lt", "lv", "ee")
@@ -176,6 +177,9 @@ class Cycle:
         if name == "dwd":
             from .providers.dwd import Dwd
             return Dwd(self.cfg, http)
+        if name == "mf":
+            from .providers.meteofrance import make_meteofrance
+            return make_meteofrance(self.cfg, http, make_dem(self.cfg))
         if name == "ukmo":
             from .providers.ukmo import make_ukmo
             return make_ukmo(self.cfg, http, make_dem(self.cfg))
@@ -299,11 +303,13 @@ class Cycle:
 
     def run_eu_catchup(self):
         provs = [p for p in self.opt("eu_providers", list(BALTIC)) if p in self.cfg.providers]
-        self._eu(int(self.opt("eu_catchup_hours", 72)), [p for p in provs if p not in ("ukmo", "ea", "sepa")])
+        self._eu(int(self.opt("eu_catchup_hours", 72)), [p for p in provs if p not in ("ukmo", "ea", "sepa", "mf")])
         if "dwd" in provs:
             self._dwd_catchup()
         if "ukmo" in provs:
             self._ukmo_catchup()
+        if "mf" in provs:
+            self._mf_catchup()
         for p in ("ea", "sepa"):
             if p in provs:
                 self._ukrain_catchup(p)
@@ -335,6 +341,37 @@ class Cycle:
         except Exception as exc:
             log.exception("%s ukmo aggregation failed: %s", self.name, exc)
             self.results.append(("ukmo", "aggregation", "FAIL", 0, 0, 0, 0, 0))
+
+    def _mf_catchup(self):
+        """France: the live API again as far back as it goes (H-23); once a day the official daily values
+        (RR, TAN, TAM, TAXRR, refreshed ~07 UTC); every `mf_archive_every_days` days the hourly archive
+        (1.1 GB): corrections by Meteo-France and gaps longer than the API's 24 h."""
+        a = self.H - dt.timedelta(hours=min(23, int(self.opt("eu_catchup_hours", 72)) - 1))
+        out = dict(self.step("mf", f"hourly {a:%Y-%m-%dT%H}..{self.H:%Y-%m-%dT%H}", lambda p: p.hourly(a, self.H)))
+        if self.H.hour in self.opt("mf_archive_hours", [14]):
+            d0 = self.D - dt.timedelta(days=int(self.opt("mf_daily_days", 10)))
+            self.step("mf", f"daily archive {d0}..{self.D}", lambda p: p.recent("daily", d0, self.D))
+            state = self.cfg.folder("run") / "mf_archive_last.txt"      # day of the last good hourly round
+            try:
+                age = (self.D - dt.date.fromisoformat(state.read_text().strip())).days
+            except (OSError, ValueError):
+                age = None
+            if age is None or age >= int(self.opt("mf_archive_every_days", 7)):
+                back = max(int(self.opt("mf_archive_back_days", 10)), min((age or 0) + 3, 60))
+                a2 = self.H - dt.timedelta(days=back)
+                got = self.step("mf", f"hourly archive {a2:%Y-%m-%dT%H}..{self.H:%Y-%m-%dT%H}",
+                                lambda p: p.recent("hourly", a2, self.H))
+                out.update(got)
+                if got:
+                    state.parent.mkdir(parents=True, exist_ok=True)
+                    tmp = state.with_suffix(".part")
+                    tmp.write_text(f"{self.D}\n")
+                    os.replace(tmp, state)
+        try:
+            aggregate_hours(self.cfg, "mf", {self._hour_of(path) for path in out} - {None})
+        except Exception as exc:
+            log.exception("%s mf aggregation failed: %s", self.name, exc)
+            self.results.append(("mf", "aggregation", "FAIL", 0, 0, 0, 0, 0))
 
     def _dwd_catchup(self):
         """DWD: hourly `recent` (PR at sea level, and hours the live runs missed) and the official daily

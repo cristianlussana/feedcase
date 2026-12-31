@@ -197,6 +197,21 @@ def cmd_download(args: argparse.Namespace) -> int:
             summary = p.hourly(a, b, args.ea_source) if args.provider == "ea" else p.hourly(a, b)
         else:
             summary = p.daily(_date(args.date_from), _date(args.date_to or args.date_from))
+    elif args.provider == "mf":
+        # France: --mf-source archive (default; whole history, every period downloaded once, split into
+        # {root}/run/mf_cache: remove that folder when the back-fill is done) or live (last 23 h)
+        from .cycle import make_dem
+        from .providers.meteofrance import DAILY_CODES, HOURLY_CODES, make_meteofrance
+        p = make_meteofrance(cfg, http, make_dem(cfg))
+        table = HOURLY_CODES if args.what == "hourly" else DAILY_CODES
+        codes = tuple(args.elements or table)
+        bad = [c for c in codes if c not in table]
+        if bad or (args.mf_source == "live" and args.what != "hourly"):
+            raise ConfigError(f"mf {args.what} elements: {', '.join(table)}; live: --what hourly only")
+        read = _hour if args.what == "hourly" else _date
+        a, b = read(args.date_from), read(args.date_to or args.date_from)
+        summary = (p.hourly(a, b, codes) if args.mf_source == "live"
+                   else p.history(args.what, a, b, cfg.folder("run") / "mf_cache", codes))
     elif args.provider == "dwd":
         # DWD: --dwd-period now (10-min, today), recent (hourly/daily, ~550 days), historical
         # (one pass per year; zips kept in {root}/run/dwd_cache so each is downloaded once)
@@ -555,9 +570,11 @@ def main(argv: list[str] | None = None) -> int:
 
     d = sub.add_parser("download", help="download Frost v1, FMI or SMHI data (CASE v2 files)")
     d.add_argument("--config", required=True, help="TOML configuration file")
-    d.add_argument("--provider", required=True, choices=("frost", "fmi", "smhi", "dmi", "lt", "lv", "ee", "italiameteo", "dwd", "ea", "sepa"))
+    d.add_argument("--provider", required=True, choices=("frost", "fmi", "smhi", "dmi", "lt", "lv", "ee", "italiameteo", "dwd", "mf", "ea", "sepa"))
     d.add_argument("--ea-source", default="archive", choices=("live", "archive", "both"),
                    help="ea: archive (default; quality flags, whole history), live or both")
+    d.add_argument("--mf-source", default="archive", choices=("archive", "live"),
+                   help="mf: archive (default; data.gouv.fr, whole history) or live (API, last 23 h)")
     d.add_argument("--dwd-period", default="recent", choices=("now", "recent", "historical"),
                    help="dwd: now (10-min, today), recent (~550 days) or historical (back-fill)")
     d.add_argument("--pause", default=2.5, type=float,
@@ -642,7 +659,7 @@ def main(argv: list[str] | None = None) -> int:
     _setup_logging()
     if args.command == "aggregate" and args.date_to is None:
         args.date_to = args.date_from
-    if args.command == "download" and args.provider in ("frost", "fmi", "dmi", "lt", "lv", "ee", "italiameteo", "dwd", "ea", "sepa") and not args.date_from:
+    if args.command == "download" and args.provider in ("frost", "fmi", "dmi", "lt", "lv", "ee", "italiameteo", "dwd", "mf", "ea", "sepa") and not args.date_from:
         p.error(f"{args.provider} downloads need --from")
     try:
         return args.func(args)

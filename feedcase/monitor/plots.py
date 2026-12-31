@@ -22,7 +22,7 @@ INK, INK2, GRID, NEUTRAL = "#191919", "#666666", "#e6e6e6", "#efefef"
 MISSING = "#3a3a3a"
 PROVIDER_COLOR = {"frost": SERIES[0], "fmi": SERIES[1], "smhi": SERIES[2], "dmi": SERIES[3],
                   "lt": SERIES[4], "lv": SERIES[5], "ee": SERIES[6],
-                  "italiameteo": SERIES[0], "dwd": SERIES[1],
+                  "italiameteo": SERIES[0], "dwd": SERIES[1], "mf": SERIES[3],
                   "ukmo": SERIES[2], "ea": SERIES[2], "sepa": SERIES[2]}   # one colour per nation (UK);
                   # Europe section only: frost is never drawn there
 # streams of one nation share the colour and differ by marker (figures with points) or hatch (bars)

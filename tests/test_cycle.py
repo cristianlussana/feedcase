@@ -62,6 +62,11 @@ class Fake:
         self.calls.append((self.name, "hourly_products", period))
         return {}
 
+    def recent(self, kind, lo, hi):
+        self.calls.append((self.name, "recent", kind, lo, hi))
+        self._maybe_fail()
+        return {"mf_France_TA_2026121500.txt": (1, None)} if kind == "hourly" else {}
+
     def late(self, since):
         self.calls.append((self.name, "late", since))
         return self.hourly(since.replace(minute=0), since.replace(minute=0))
@@ -81,7 +86,7 @@ class Fake:
 
 
 def factories(calls, failing=(), stations=1):
-    return {n: (lambda cfg, n=n: Fake(cfg, n, calls, n in failing, stations)) for n in ("frost", "fmi", "smhi", "dmi", "lt", "lv", "ee", "italiameteo", "dwd", "ukmo", "ea", "sepa")}
+    return {n: (lambda cfg, n=n: Fake(cfg, n, calls, n in failing, stations)) for n in ("frost", "fmi", "smhi", "dmi", "lt", "lv", "ee", "italiameteo", "dwd", "mf", "ukmo", "ea", "sepa")}
 
 
 def test_days_touched():
@@ -219,8 +224,8 @@ def test_eu_cycles_apart(cfg, monkeypatch):
     assert not {"lt", "lv", "ee"} & {c[0] for c in calls}
     calls.clear()
     Cycle(cfg, "eu_hourly", NOW, factories(calls)).run()
-    assert [c[0] for c in calls] == ["lt", "lv", "ee", "dwd", "ukmo", "sepa"]      # ea: not before minute 30
-    ukmo = calls[4]
+    assert [c[0] for c in calls] == ["lt", "lv", "ee", "dwd", "mf", "ukmo", "sepa"]      # ea: not before minute 30
+    ukmo = calls[5]
     assert (ukmo[3] - ukmo[2]) == dt.timedelta(hours=4) and ukmo[3] == calls[0][3]      # H-4..H
     assert LOCK_GROUP["eu_hourly"] == LOCK_GROUP["eu_catchup"] == "eu"
     assert "italiameteo" not in {c[0] for c in calls}
@@ -262,3 +267,24 @@ def test_uk_rain_gauges(cfg, monkeypatch):
     assert ea[0][1] == "hourly" and ea[0][4] == "both" and ea[0][3] - ea[0][2] == dt.timedelta(hours=71)
     assert ea[1] == ("ea", "daily", dt.date(2026, 12, 20), dt.date(2026, 12, 29))    # 09->09 of today not complete
     assert [c[1] for c in calls if c[0] == "sepa"] == ["hourly", "daily"]
+
+
+def test_france_catchup(cfg, monkeypatch):
+    """Live API at most 23 h back; daily archive once a day; hourly archive every 7 days, longer back after a pause,
+    again the next day when it failed. Minimal: no aggregation."""
+    monkeypatch.setattr("feedcase.cycle.aggregate_hours", lambda *a, **k: 0)
+
+    def run(when, failing=()):
+        calls = []
+        Cycle(cfg, "eu_catchup", when, factories(calls, failing=failing)).run()
+        return [c[1:] for c in calls if c[0] == "mf"]
+    t = dt.datetime(2026, 12, 15, 14, 50)
+    H = t.replace(minute=0)
+    assert run(t.replace(hour=2)) == [("hourly", H.replace(hour=2) - dt.timedelta(hours=23), H.replace(hour=2))]
+    assert [c[:2] for c in run(t, failing=("mf",))][1:] == [("recent", "daily"), ("recent", "hourly")]
+    one = run(t)                                               # the failed round did not count
+    assert one[1] == ("recent", "daily", dt.date(2026, 12, 5), dt.date(2026, 12, 15))
+    assert one[2] == ("recent", "hourly", H - dt.timedelta(days=10), H)
+    assert len(run(t + dt.timedelta(days=6))) == 2             # not due
+    later = run(t + dt.timedelta(days=20))
+    assert later[2][3] - later[2][2] == dt.timedelta(days=23)

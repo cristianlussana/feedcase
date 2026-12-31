@@ -233,7 +233,8 @@ Corsica. `feedcase/providers/meteofrance.py`; step 0 on PPI 31 Dec 2026 (`case3_
 | TAX_1, TAN_1 | tx, tn | TX, TN (extremes within the hour) |
 
 - `eu_hourly`: H−2..H (4 requests). `eu_catchup`: live again H−23..H; in the 14:50 run also the official daily values of the last
-  10 days (~43 MB) and, every `mf_archive_every_days` = 7 days, the hourly archive of the last 10 days (~1.1 GB; the day of the
+  10 days (~43 MB) and, every `mf_archive_every_days` = 1 day, the hourly archive of the last 10 days (~1.1 GB, a few minutes; it has
+  ~440 more rain gauges than the API, so RR_1 and `RR_06to06` get these a day late; the day of the
   last good round is in `run/mf_archive_last.txt`; delete that file to have it in the next 14:50 run).
 - **Daily, converted to the CASE day definitions** (period check 31 Dec 2026): `mf_France_RR` = RR of the day before (06→06),
   `mf_France_TAN` = TN (18→18), `mf_France_TAM` = TM (00→00), `mf_France_TAXRR` = TX of the day before (06→06). Météo-France's TX

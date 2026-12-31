@@ -214,8 +214,9 @@ class Cycle:
             log.exception("%s %s %s failed: %s", self.name, provider, label, exc)
             summary, status = {}, "FAIL"
         http = getattr(obj, "http", None)
-        req = getattr(http, "requests", 0) if http else 0
-        ret = getattr(http, "retried", 0) if http else 0
+        used = [h for h in (http, getattr(obj, "api_http", None)) if h]      # api_http: with a key (ukmo, mf)
+        req = sum(getattr(h, "requests", 0) for h in used)
+        ret = sum(getattr(h, "retried", 0) for h in used)
         stations = sum(n for n, _ in summary.values())
         self.results.append((provider, label, status, req, ret, len(summary), stations,
                              round(time.monotonic() - t0)))
@@ -345,7 +346,7 @@ class Cycle:
     def _mf_catchup(self):
         """France: the live API again as far back as it goes (H-23); once a day the official daily values
         (RR, TAN, TAM, TAXRR, refreshed ~07 UTC); every `mf_archive_every_days` days the hourly archive
-        (1.1 GB): corrections by Meteo-France and gaps longer than the API's 24 h."""
+        (1.1 GB): ~440 rain gauges the API lacks, corrections, and gaps longer than the API's 24 h."""
         a = self.H - dt.timedelta(hours=min(23, int(self.opt("eu_catchup_hours", 72)) - 1))
         out = dict(self.step("mf", f"hourly {a:%Y-%m-%dT%H}..{self.H:%Y-%m-%dT%H}", lambda p: p.hourly(a, self.H)))
         if self.H.hour in self.opt("mf_archive_hours", [14]):

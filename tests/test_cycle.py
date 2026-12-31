@@ -273,6 +273,7 @@ def test_france_catchup(cfg, monkeypatch):
     """Live API at most 23 h back; daily archive once a day; hourly archive every 7 days, longer back after a pause,
     again the next day when it failed. Minimal: no aggregation."""
     monkeypatch.setattr("feedcase.cycle.aggregate_hours", lambda *a, **k: 0)
+    cfg.sections["cycle"]["mf_archive_every_days"] = 7         # not the operational setting
 
     def run(when, failing=()):
         calls = []
@@ -288,3 +289,13 @@ def test_france_catchup(cfg, monkeypatch):
     assert len(run(t + dt.timedelta(days=6))) == 2             # not due
     later = run(t + dt.timedelta(days=20))
     assert later[2][3] - later[2][2] == dt.timedelta(days=23)
+
+
+def test_requests_of_the_keyed_api_are_counted(cfg):
+    """ukmo and mf use a second Http object for the API with a key: its requests belong in the summary."""
+    c = Cycle(cfg, "eu_hourly", NOW, factories([]))
+    obj = c.provider("mf")
+    obj.api_http = type("H", (), {"requests": 4, "retried": 2})()
+    c.factories = {"mf": lambda cfg: obj}
+    c.step("mf", "x", lambda p: {})
+    assert c.results[-1][3:5] == (obj.http.requests + 4, obj.http.retried + 2)

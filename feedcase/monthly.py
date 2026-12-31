@@ -21,6 +21,7 @@ import re
 from collections import defaultdict
 from dataclasses import dataclass
 
+from . import storage
 from .config import Config
 from .names import monthly_path
 from .providers.frost import round_case
@@ -68,7 +69,7 @@ def daily_files(cfg: Config, month: dt.date) -> dict:
     out = defaultdict(dict)
     for day in month_days(month):
         folders = {cfg.folder("day", day, prov) for prov in cfg.providers}
-        for p in sorted(p for f in folders if f.is_dir() for p in f.glob("*.txt")):
+        for p in sorted(p for f in folders for p in storage.list_files(f)):
             m = pat.match(p.name)
             if not m or m.group("prefix") not in prefixes or m.group("d") != f"{day:%Y%m%d}":
                 continue

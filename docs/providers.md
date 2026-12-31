@@ -136,6 +136,8 @@ section) read each stream from its own folder. Files written before 0033 under `
 with `feedcase eu-move --config … --from-year 2016` (`--dry-run` first; existing destination files win,
 missing stations are added; report in `run/eu_move_*.txt`).
 
+Closed months and years can also be in zip files: [archive.md](archive.md).
+
 ## Baltic states (`lt_Lithuania`, `lv_Latvia`, `ee_Estonia`; 29 Dec 2026)
 Code `feedcase/providers/baltic.py`; step 0 on PPI 29 Dec 2026 (`case3_baltic_step0.py`). No keys.
 Values as delivered, rounded to the CASE v2 decimals; precipitation -0.1 -> 0. Daily values are

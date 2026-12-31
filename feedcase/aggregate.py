@@ -43,6 +43,7 @@ from pathlib import Path
 
 import numpy as np
 
+from . import storage
 from .config import Config, DailyProduct
 from .names import daily_path, hourly_path, window_label
 from .stationfile import MergeStats, Row, format_number, read_station_file, update_station_file
@@ -162,7 +163,7 @@ def daily_rows(cfg: Config, product: DailyProduct, day: dt.date) -> list[Row]:
     series: dict[str, list[float | None]] = {}
     for t, when in enumerate(hours):
         f = hourly_path(cfg, product.provider, product.input, when)
-        if not f.exists():
+        if not storage.exists(f):
             continue
         for r in read_station_file(f):
             if r.sourceId not in meta:

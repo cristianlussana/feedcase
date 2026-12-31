@@ -401,6 +401,57 @@ def cmd_eu_move(args: argparse.Namespace) -> int:
     return 0
 
 
+def cmd_eu_pack(args: argparse.Namespace) -> int:
+    """European streams: closed months (hourly) and years (daily) into zip files; the loose files stay."""
+    from . import eupack
+    from .cycle import Busy, Lock
+    cfg = load_config(args.config)
+    cfg.override_paths(args.path or [])
+    today = args.today or dt.datetime.now(dt.timezone.utc).date()
+    if args.remove_loose and cfg.get("eu_pack", "allow_remove", False) is not True:
+        raise ConfigError("--remove-loose is switched off ([eu_pack] allow_remove = false)")
+    todo = eupack.periods(cfg, args.nation, args.kind, args.year_from or 0, args.year_to or 9999)
+    count, failed = {}, 0
+
+    def run():
+        nonlocal failed
+        for p in todo:
+            try:
+                if args.check:
+                    r = eupack.check(p)
+                elif args.unpack:
+                    r = eupack.unpack(p)
+                elif args.remove_loose:
+                    r = eupack.remove_loose(cfg, p, today)
+                else:
+                    r = eupack.pack(cfg, p, today, args.dry_run, args.force)
+            except Busy as exc:
+                r = eupack.Result(p, "skipped", note=f"a cycle is running: {exc}")
+            except Exception as exc:              # one period must not stop the others
+                r = eupack.Result(p, "FAIL", note=f"{type(exc).__name__}: {exc}")
+            failed += r.status == "FAIL" or bool(r.problems)
+            c = count.setdefault(r.status, [0, 0, 0, 0])
+            for k, v in enumerate((1, r.files, r.loose_bytes, r.zip_bytes)):
+                c[k] += v
+            if r.status not in ("not closed", "no zip"):
+                print(r.line(), flush=True)
+            for x in r.problems[:10]:
+                print("  " + x, flush=True)
+
+    try:
+        if args.dry_run or args.check:
+            run()
+        else:
+            with Lock(cfg, "eu_pack", 72 * 60):
+                run()
+    except Busy as exc:
+        print(f"another eu-pack run is going on: {exc}")
+        return 1
+    for k, (n, f, a, b) in sorted(count.items()):
+        print(f"{k}: {n} periods, {f} files, {a / 1e9:.2f} GB loose, {b / 1e9:.2f} GB zip")
+    return 1 if failed else 0
+
+
 def cmd_ukmo(args: argparse.Namespace) -> int:
     """Met Office live stream: hourly (bucket), late (files uploaded lately) or api (PR, FG)."""
     from .cycle import make_dem
@@ -559,6 +610,22 @@ def main(argv: list[str] | None = None) -> int:
     em.add_argument("--dry-run", action="store_true")
     em.add_argument("--path", action="append", help="KEY=PATTERN path override")
     em.set_defaults(func=cmd_eu_move)
+    ep = sub.add_parser("eu-pack", help="European streams: pack closed months/years into zip files (docs/archive.md)")
+    ep.add_argument("--config", required=True)
+    ep.add_argument("--nation", nargs="+", help="nation folders (default: all of [eu])")
+    ep.add_argument("--kind", nargs="+", help="hour01, day (default: all but month)")
+    ep.add_argument("--from", dest="year_from", type=int, help="first year YYYY")
+    ep.add_argument("--to", dest="year_to", type=int, help="last year YYYY")
+    ep.add_argument("--force", action="store_true", help="pack also a period written in the last quiet_hours")
+    ep.add_argument("--today", type=_date, help="pretend today is this day (tests)")
+    what = ep.add_mutually_exclusive_group()
+    what.add_argument("--dry-run", action="store_true", help="only say what would be packed")
+    what.add_argument("--check", action="store_true", help="compare the loose files with the zips, byte by byte")
+    what.add_argument("--unpack", action="store_true", help="write missing loose files from the zips")
+    what.add_argument("--remove-loose", action="store_true",
+                      help="remove loose files equal to the packed ones; needs [eu_pack] allow_remove = true")
+    ep.add_argument("--path", action="append", help="KEY=PATTERN path override")
+    ep.set_defaults(func=cmd_eu_pack)
     mn = sub.add_parser("monitor", help="monitor figures and index.html ([monitor] in the config)")
     mn.add_argument("--config", required=True)
     mn.add_argument("--path", action="append", help="KEY=PATTERN path override")

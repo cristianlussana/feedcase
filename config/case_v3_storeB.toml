@@ -43,6 +43,16 @@ ukmo = "uk"
 ea = "uk"
 sepa = "uk"
 
+[eu_pack]
+# feedcase eu-pack (docs/archive.md): closed periods of the European streams in zip files, hourly one per month,
+# daily one per year. Days after the end of the period before it is packed: hourly from the 10th, daily from 10 Feb
+hourly_after_days = 9
+daily_after_days = 40
+# a period with a file written in the last hours is left alone (a back-fill is working on it)
+quiet_hours = 24
+# the loose files stay (Cristian, 31 Dec 2026); true allows `eu-pack --remove-loose`
+allow_remove = false
+
 [lt]
 # LHMT open data API (feedcase/providers/baltic.py, docs/providers.md); no key
 url = "https://api.meteo.lt/v1"

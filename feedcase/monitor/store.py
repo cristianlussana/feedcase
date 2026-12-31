@@ -11,6 +11,7 @@ never counted. A missing file is an empty cell (not 0, not -1); an empty file
 from __future__ import annotations
 
 import datetime as dt
+import io
 import os
 import re
 from dataclasses import dataclass, field
@@ -18,6 +19,7 @@ from pathlib import Path
 
 import pandas as pd
 
+from .. import storage
 from ..config import Config
 
 HOURLY_ELEMENTS = ["TA", "TA_010", "UU", "PR", "FF", "DD", "FG", "RR_1", "RR_010",
@@ -84,8 +86,7 @@ class MonitorSettings:
 def count_stations(path: Path) -> int | None:
     """Station lines of a file (lines minus header); None if the file does not exist."""
     try:
-        with open(path, "rb") as f:
-            n = sum(1 for line in f if line.strip())
+        n = sum(1 for line in storage.read_bytes(path).splitlines() if line.strip())
     except FileNotFoundError:
         return None
     return max(0, n - 1)
@@ -312,11 +313,13 @@ def update_freshness(cfg: Config, s: MonitorSettings, hourly: pd.DataFrame,
 # ------------------------------------------------------------------ stations (maps)
 def read_stations(path: Path) -> pd.DataFrame | None:
     """sourceId, lon, lat, value (float, NaN for NA) of one station file; None if missing."""
-    if not path.is_file():
+    try:
+        data = storage.read_bytes(path)
+    except FileNotFoundError:
         return None
-    if path.stat().st_size == 0:
+    if not data:
         return pd.DataFrame(columns=["sourceId", "lon", "lat", "z", "value"])
-    df = pd.read_csv(path, sep=";", dtype={"sourceId": str}, na_values=["NA"])
+    df = pd.read_csv(io.BytesIO(data), sep=";", dtype={"sourceId": str}, na_values=["NA"])
     return df[["sourceId", "lon", "lat", "z", "value"]]
 
 

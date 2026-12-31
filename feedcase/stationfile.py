@@ -21,6 +21,8 @@ from decimal import Decimal
 from pathlib import Path
 from typing import Iterable
 
+from . import storage
+
 HEADER = "sourceId;lon;lat;z;value"
 FIELDS = ("sourceId", "lon", "lat", "z", "value")
 
@@ -80,10 +82,10 @@ class Row:
 
 def read_station_file(path: str | os.PathLike) -> list[Row]:
     """Read a station file. Raises ValueError if the header or a line is wrong.
-    An empty file (0 bytes, e.g. some CASE v2 files copied by copyv2) has no stations."""
+    An empty file (0 bytes, e.g. some CASE v2 files copied by copyv2) has no stations.
+    European streams: the loose file, else the one packed in the zip (feedcase/storage.py)."""
     path = Path(path)
-    with open(path, encoding="utf-8") as f:
-        lines = f.read().splitlines()
+    lines = storage.read_bytes(path).decode("utf-8").splitlines()
     if not lines:
         return []
     if lines[0].strip() != HEADER:
@@ -160,10 +162,12 @@ def merge_rows(old: Iterable[Row], new: Iterable[Row]) -> tuple[list[Row], Merge
 
 def update_station_file(path: str | os.PathLike, new: Iterable[Row]) -> MergeStats:
     """Merge new rows into the file at `path` (created if missing). The file is
-    rewritten only if something changed."""
+    rewritten only if something changed. A packed file (feedcase/storage.py) is merged too: the
+    result is a complete loose file, which then wins over the packed one."""
     path = Path(path)
-    old = read_station_file(path) if path.exists() else []
+    there = storage.exists(path)
+    old = read_station_file(path) if there else []
     rows, stats = merge_rows(old, new)
-    if stats.updated or stats.added or not path.exists():
+    if stats.updated or stats.added or not there:
         stats.written = write_station_file(path, rows)
     return stats

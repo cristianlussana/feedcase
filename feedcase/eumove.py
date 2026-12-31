@@ -16,6 +16,7 @@ import os
 from collections import Counter
 from pathlib import Path
 
+from . import storage
 from .stationfile import read_station_file, update_station_file
 
 log = logging.getLogger("feedcase.eumove")
@@ -41,7 +42,7 @@ def eu_move(cfg, from_year: int = 2000, dry_run: bool = False) -> Counter:
                     src = Path(dirpath) / name
                     rel = src.relative_to(root / "raw")
                     dst = root / "eu" / cfg.nation(prefixes[pre]) / "raw" / rel
-                    if dst.exists():
+                    if storage.exists(dst):
                         stats[f"{pre} merged"] += 1
                         if not dry_run:
                             have = {r.sourceId for r in read_station_file(dst)}

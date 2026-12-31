@@ -25,8 +25,10 @@ class FakeHttp:
         self.calls = []
         self.requests = 0
         self.retried = 0
+        self.headers = None           # of the last request
 
-    def get(self, url, params=None):
+    def get(self, url, params=None, headers=None):
         self.calls.append((url, dict(params or {})))
+        self.headers = headers
         self.requests += 1
         return self.routes(url, params or {})

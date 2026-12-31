@@ -56,7 +56,7 @@ class Http:
                 return float(ra)
         return float(self.backoff[min(attempt, len(self.backoff) - 1)])
 
-    def get(self, url: str, params: dict | None = None) -> requests.Response:
+    def get(self, url: str, params: dict | None = None, headers: dict | None = None) -> requests.Response:
         """GET with retries. Returns the response for 200 and 404; raises HttpError otherwise."""
         last = ""
         n401 = 0
@@ -64,7 +64,8 @@ class Http:
             resp = None
             try:
                 self.requests += 1
-                resp = self.session.get(url, params=params, timeout=self.timeout, auth=self.auth)
+                resp = self.session.get(url, params=params, timeout=self.timeout, auth=self.auth,
+                                        **({"headers": headers} if headers else {}))
                 if resp.status_code in (200, 404):
                     return resp
                 last = f"HTTP {resp.status_code}: {resp.text[:300]!r}"

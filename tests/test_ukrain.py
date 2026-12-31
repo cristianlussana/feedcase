@@ -58,7 +58,8 @@ def ea_route(live=None, archive=None, daily=None):
         return FakeResponse(200, json.dumps({"items": [
             {"measure": {"@id": f"http://environment.data.gov.uk/hydrology/id/measures/{m}-rainfall-t-{p['period']}-mm-qualified"},
              "date": f"{t:%Y-%m-%d}", "dateTime": f"{t:%Y-%m-%dT%H:%M:%S}", "value": v[0], "quality": v[1],
-             **({"completeness": v[2]} if len(v) > 2 else {})}
+             **({"completeness": v[2]} if len(v) > 2 else {}),
+             **(dict(zip(("valid", "invalid", "missing"), v[3])) if len(v) > 3 else {})}
             for (m, t), v in src.items() if f"{t:%Y-%m-%d}" == p["date"]]}))
     return route
 
@@ -105,6 +106,17 @@ def test_ea_daily(cfg):
     assert {k: v.value for k, v in values(cfg, "ea_England_RR_09to09_20261229.txt").items()} == {"EA589359": "21.2"}
 
 
+def test_ea_daily_old(cfg):
+    """Before about 2010 the totals have no share of valid values (seen 31 Dec 2026)."""
+    def run(q, shares, value=4.0):
+        day = {("guid_589359", dt.datetime(1965, 1, 15, 9)): (value, q, "Incomplete", shares)}
+        return Ea(cfg, FakeHttp(ea_route(daily=day))).daily(dt.date(1965, 1, 16), dt.date(1965, 1, 16))
+    assert not run("Suspect", "000") and not run("Missing", ("0", "0", "100"), None)
+    assert not run("Good", ("8421", "0", "1578"))
+    assert len(run("Good", "000")) == 1 and len(run("Estimated", "000")) == 1
+    assert values(cfg, "ea_England_RR_09to09_19650116.txt")["EA589359"].value == "4"
+
+
 def sepa_route(seen):
     def route(url, p):
         seen.append(p)
@@ -132,6 +144,15 @@ def test_sepa(cfg):
     out = p.daily(dt.date(2026, 12, 28), dt.date(2026, 12, 29))
     assert seen[-1]["from"] == "2026-12-27T09:00:00Z" and seen[-1]["ts_path"] == "1/*/RE/HDay.Total"
     assert sorted(Path(k).name for k in out) == [f"sepa_Scotland_RR_09to09_202612{d}.txt" for d in (28, 29)]
+
+
+def test_sepa_quality_and_referer(cfg):
+    data = [["2026-12-28T00:00:00.000Z", 3.0, 150], ["2026-12-28T01:00:00.000Z", 2.0, 100]]
+    http = FakeHttp(lambda u, p: FakeResponse(200, json.dumps([
+        {"station_no": "15018", "station_latitude": "55.8", "station_longitude": "-2.3", "data": data}])))
+    out = Sepa(cfg, http).hourly(D, D + H)
+    assert [Path(k).name for k in out] == ["sepa_Scotland_RR_1_2026122801.txt"]
+    assert http.headers == {"Referer": "MET Norway feedcase"}
 
 
 def test_sepa_error(cfg):

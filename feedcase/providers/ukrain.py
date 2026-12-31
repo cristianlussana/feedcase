@@ -10,8 +10,11 @@ EA, no key, Open Government Licence; 15-minute totals, stamp = end of the period
   Live runs read the live service, catch-ups both (a value flagged Suspect or Missing is dropped),
   the history (download) the archive. RR_1 = the four totals of the hour, all four needed.
   Id EA<stationReference>, the same in both services.
-SEPA, KiWIS service, no key needed (5000 credits per day, 1 credit per 1000 values):
-  ts_path=1/*/RE/Hour.Total  hourly totals of all gauges in one request, stamp = end of the hour
+SEPA, KiWIS service, no key needed (5000 credits per day, 1 credit per 1000 values, at most 300 000 values
+per request). The credits are counted per IP address, or per user when a Referer header names the user, which
+SEPA recommends ([sepa] referer):
+  ts_path=1/*/RE/Hour.Total  hourly totals of all gauges in one request, stamp = end of the hour; quality code
+              150 (suspect) is dropped
   Id SEPA<station_no>.
 Daily totals: both 09->09 UTC dated by the start day -> RR_09to09 of the next day (end-day label). They do
 not match the CASE window 06->06, so they are kept apart; RR_06to06 comes from the hourly files.
@@ -41,6 +44,7 @@ MAX_15MIN, MAX_HOUR, MAX_DAY = 60.0, 120.0, 400.0
 WINDOW = "09to09"
 LIVE_MEASURE = re.compile(r"/measures/(.+?)-rainfall-.*-t-15_min-mm$")
 BAD_QUALITY = {"Suspect", "Missing"}
+SEPA_SUSPECT = 150                       # 50 good, 100 estimated, 140 provisional, 200 and 254 unchecked
 HOUR, DAY = dt.timedelta(hours=1), dt.timedelta(days=1)
 QUARTER = dt.timedelta(minutes=15)
 
@@ -64,6 +68,14 @@ def _days(a: dt.date, b: dt.date):
     while a <= b:
         yield a
         a += DAY
+
+
+def _complete(item: dict) -> bool:
+    """EA daily total usable. Old totals (seen 1965-2004, 31 Dec 2026) come without the share of valid values:
+    valid = invalid = missing = 0 and always "Incomplete", also with quality Good: there the quality flag decides."""
+    if item.get("completeness") == "Complete":
+        return True
+    return all(str(item.get(k)) == "0" for k in ("valid", "invalid", "missing"))
 
 
 class _Rain:
@@ -206,7 +218,7 @@ class Ea(_Rain):
             for i in self._archive_items(day - DAY, 86400):
                 ref = self._ref(i)
                 v = _num(i.get("value"), MAX_DAY)
-                if ref in pos and v is not None and i.get("completeness") == "Complete" \
+                if ref in pos and v is not None and _complete(i) \
                         and i.get("quality") not in BAD_QUALITY:
                     out[day].setdefault(f"EA{ref}", (*pos[ref], v))
         return self._write_days(out)
@@ -219,6 +231,8 @@ class Sepa(_Rain):
         super().__init__(cfg, http, dem)
         self.url = cfg.get("sepa", "url", SEPA_URL)
         self.block = dt.timedelta(days=int(cfg.get("sepa", "days_per_request", 10)))
+        who = str(cfg.get("sepa", "referer", "") or "")
+        self.headers = {"Referer": who} if who else None
 
     def _series(self, name: str, a: dt.datetime, b: dt.datetime, top: float) -> dict:
         """{stamp: {id: (lon, lat, mm)}} for a <= stamp <= b, all gauges in one request."""
@@ -226,7 +240,7 @@ class Sepa(_Rain):
             "service": "kisters", "type": "queryServices", "datasource": "0", "format": "json",
             "request": "getTimeseriesValues", "ts_path": f"1/*/RE/{name}", "metadata": "true",
             "returnfields": "Timestamp,Value,Quality Code",
-            "from": f"{a:%Y-%m-%dT%H:%M:%SZ}", "to": f"{b:%Y-%m-%dT%H:%M:%SZ}"}).json()
+            "from": f"{a:%Y-%m-%dT%H:%M:%SZ}", "to": f"{b:%Y-%m-%dT%H:%M:%SZ}"}, headers=self.headers).json()
         if not isinstance(d, list):
             raise RuntimeError(f"SEPA: {d.get('code')} {d.get('message')}" if isinstance(d, dict) else "SEPA: no list")
         out = defaultdict(dict)
@@ -243,7 +257,7 @@ class Sepa(_Rain):
                 t = _time(row[0])
                 if row[1] is None or not a <= t <= b:
                     continue
-                v = _num(row[1], top)
+                v = None if len(row) > 2 and row[2] == SEPA_SUSPECT else _num(row[1], top)
                 if v is None:
                     self.dropped += 1
                     continue
@@ -258,7 +272,7 @@ class Sepa(_Rain):
             summary.update(self._write_hours({t: v for t, v in got.items() if t.minute == 0}))
             a = e + HOUR
         if self.dropped:
-            log.info("sepa: %d hourly values dropped (limits)", self.dropped)
+            log.info("sepa: %d hourly values dropped (limits or quality code)", self.dropped)
         return summary
 
     def daily(self, a: dt.date, b: dt.date) -> dict:

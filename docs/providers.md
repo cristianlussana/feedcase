@@ -250,11 +250,14 @@ Only precipitation. `feedcase/providers/ukrain.py`.
   the archive wins, values flagged Suspect or Missing are left out. Values already written by a live run are not
   removed when the archive flags them later.
 - **SEPA** (KiWIS, 5000 credits per day; a 72 h request ~22): hourly totals of ~280 gauges in one request, stamp = end.
+  Quality code 150 (suspect) is left out. The requests carry `Referer: MET Norway feedcase` (`[sepa] referer`): SEPA
+  then counts the credits for us and not for the IP address, as it recommends (anonymous credits run out early).
 - Values below 0 or above 60 mm in 15 minutes, 120 mm in 1 hour, 400 mm in 1 day are dropped (the EA live service has
   values up to 2e7 mm).
 - Daily: `RR_06to06` from the hourly files (`[aggregate]`). The agencies' own daily totals are 09→09 UTC, dated by the
   start day (checked 29 Dec 2026): written as `RR_09to09` of the next day (end-day label), kept apart because they do not
-  match the CASE window; EA only complete days. Last 10 days in every `eu_catchup`.
+  match the CASE window; EA only complete days (old EA totals have no share of valid values, valid = invalid =
+  missing = 0: there only the quality flag decides). Last 10 days in every `eu_catchup`.
 - Ids `EA<stationReference>` (the same in both EA services) and `SEPA<station_no>`. Never change an id. Heights: DEM.
   Some gauges are also in `ukmo_UK` or later in MIDAS under another id.
 - By hand and history: `feedcase download --provider ea --what hourly|daily --from … --to …` (archive service, one request

@@ -98,6 +98,8 @@ archive_url = "https://environment.data.gov.uk/hydrology"
 [sepa]
 # Scottish Environment Protection Agency rain gauges, no key (5000 credits per day, 1 per 1000 values)
 url = "https://timeseries.sepa.org.uk/KiWIS/KiWIS"
+# who we are: SEPA counts the credits per Referer (recommended by SEPA, 31 Dec 2026). One name only, for all runs
+referer = "MET Norway feedcase"
 days_per_request = 10
 
 [dmi]

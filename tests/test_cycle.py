@@ -76,6 +76,15 @@ class Fake:
         self._maybe_fail()
         return {}
 
+    def check_saver(self, now):
+        self.calls.append((self.name, "saver", now))
+        return {}
+
+    def archive(self, now, after):
+        self.calls.append((self.name, "archive", now))
+        after({"imgw_Poland_TA_2026090112.txt": (1, None), "imgw_Poland_RR_20261001.txt": (1, None)})
+        return {}
+
     def latest_hour(self):
         self.calls.append((self.name, "latest-hour"))
         return {}
@@ -86,7 +95,7 @@ class Fake:
 
 
 def factories(calls, failing=(), stations=1):
-    return {n: (lambda cfg, n=n: Fake(cfg, n, calls, n in failing, stations)) for n in ("frost", "fmi", "smhi", "dmi", "lt", "lv", "ee", "italiameteo", "dwd", "mf", "ukmo", "ea", "sepa")}
+    return {n: (lambda cfg, n=n: Fake(cfg, n, calls, n in failing, stations)) for n in ("frost", "fmi", "smhi", "dmi", "lt", "lv", "ee", "italiameteo", "dwd", "mf", "ukmo", "ea", "sepa", "imgw")}
 
 
 def test_days_touched():
@@ -355,3 +364,19 @@ def test_country_gap(cfg, monkeypatch):
     d = run("eu_dwd", t)
     r = [c for c in d if c[1] == "hourly_products"]
     assert r and [c for c in d if c[1] == "daily"][0][1:3][1] <= (t - dt.timedelta(days=20)).date()
+
+
+def test_poland(cfg, monkeypatch):
+    """eu_imgw: the saved live values (48 h, after a gap back to the last good run), the saver check, the archives;
+    monthly files again for months the monthly cycle no longer does."""
+    hours, months = [], []
+    monkeypatch.setattr("feedcase.cycle.aggregate_hours", lambda cfg, p, h: hours.append(set(h)))
+    monkeypatch.setattr("feedcase.monthly.aggregate_month", lambda cfg, m: months.append(m))
+    t = dt.datetime(2027, 1, 10, 22, 5)
+    for when, n in ((t - dt.timedelta(days=5), 48), (t, 5 * 24 + 3)):
+        calls = []
+        assert Cycle(cfg, "eu_imgw", when, factories(calls)).run() == 0
+        assert [c[1] for c in calls] == ["hourly", "saver", "archive"]
+        assert calls[0][3] - calls[0][2] == dt.timedelta(hours=n - 1)
+    assert {dt.datetime(2026, 9, 1, 12)} in hours
+    assert months[:2] == [dt.date(2026, 9, 1), dt.date(2026, 10, 1)]

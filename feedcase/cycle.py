@@ -46,7 +46,8 @@ EU_WATCH = {"lt": ("TA", "UU", "RR_1"),
             "dwd": ("TA", "UU", "FF", "RR_1"),
             "mf": ("TA", "UU", "PR", "FF", "FG", "RR_1", "TAX_1"),
             "ukmo": ("TA", "UU", "FF", "RR_1"),
-            "ea": ("RR_1",), "sepa": ("RR_1",)}
+            "ea": ("RR_1",), "sepa": ("RR_1",),
+            "imgw": ("TA", "UU", "FF", "RR_1")}
 BALTIC = ("lt", "lv", "ee")
 # Italy (ItaliaMeteo) has its own cycles it_hourly / it_catchup and lock group "it" (decided 29 Dec 2026)
 IT_WATCH = {"italiameteo": ("TA", "RR_1")}
@@ -202,6 +203,9 @@ class Cycle:
         if name in ("ea", "sepa"):
             from .providers.ukrain import make_ukrain
             return make_ukrain(name, self.cfg, http, make_dem(self.cfg))
+        if name == "imgw":
+            from .providers.imgw import make_imgw
+            return make_imgw(self.cfg, http, make_dem(self.cfg))
         if name == "italiameteo":
             from .providers.italiameteo import ItaliaMeteo
             return ItaliaMeteo(self.cfg, http, make_dem(self.cfg))
@@ -399,6 +403,23 @@ class Cycle:
             self.results.append(("mf", "aggregation", "FAIL", 0, 0, 0, 0, 0))
         return out
 
+    def _imgw_archive(self):
+        """Poland: telemetry months that appeared and validated files that appeared or were replaced; the window
+        files of their hours, and the monthly files of months the monthly cycle no longer does."""
+        from .monthly import aggregate_month
+        first = self.D.replace(day=1)
+        for _ in range(int(self.opt("monthly_months", 2)) - 1):
+            first = (first - dt.timedelta(days=1)).replace(day=1)
+
+        def after(part):
+            hours = {self._hour_of(path) for path in part} - {None}
+            aggregate_hours(self.cfg, "imgw", hours)
+            days = {dt.datetime.strptime(Path(path).stem[-8:], "%Y%m%d").date() for path in part
+                    if self._hour_of(path) is None} | {h.date() for h in hours}
+            for m in sorted({d.replace(day=1) for d in days if d < first}):
+                aggregate_month(self.cfg, m)
+        self.step("imgw", "archive", lambda p: p.archive(self.now, after))
+
     def _dwd_catchup(self):
         """DWD: hourly `recent` (PR at sea level, and hours the live runs missed) and the official daily
         values (RR +1 day, TAM), refreshed by DWD once a day."""
@@ -441,7 +462,10 @@ class Cycle:
             got.update(self._ukrain_catchup(p))
         else:
             got.update(self._eu(nh, [p]).get(p, {}))
-            if p == "dwd":                # hourly `recent` (PR, yesterday's hours) and official daily values
+            if p == "imgw":               # does the saver run? then the archives
+                self.step("imgw", "saver", lambda q: q.check_saver(self.now))
+                self._imgw_archive()
+            elif p == "dwd":              # hourly `recent` (PR, yesterday's hours) and official daily values
                 got.update(self._dwd_catchup())
             elif p == "ukmo":             # files uploaded late, then PR and FG from the API
                 got.update(self._ukmo_catchup())

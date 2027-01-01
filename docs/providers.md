@@ -303,6 +303,47 @@ Only precipitation. `feedcase/providers/ukrain.py`.
 - Monitor: status from RR_1 (`eu_status_element`); one colour per nation, so all UK streams share one and differ by
   marker or hatch (only 7 validated colours).
 
+## Poland: IMGW-PIB (`imgw`), 1 Jan 2027
+
+Prefix `imgw_Poland`, data under `case_real_v3/eu/poland`, no key. Code `feedcase/providers/imgw.py`. Checked with real data on
+PPI on 1 Jan 2027 (project doc `case_v3_poland_design.md`). All times of the source are UTC; a stamp is the end of its period.
+
+| CASE | live (10-minute service / synoptic service) | telemetry archive (2008–) | validated archive |
+|---|---|---|---|
+| TA, UU, FF, DD | value at HH:00 / fills what is missing | B00300S, B00802A, B00702A, B00202A at HH:00 | synop hourly or 3-hourly (1966–), climate stations at 00, 06, 12, 18 (1951–, no DD) |
+| PR (sea level) | – / `cisnienie` | – (B00916A is station pressure) | synop PPPM |
+| FG | highest of six 10-min maximum winds | the same, B00703A | – (only strong gusts there) |
+| RR_1 | sum of six 10-min values, all six needed | B00606S | – (only 6-h sums there) |
+| RR, TAX, TAN, TAM | – | – | official daily values, window-free files |
+
+- **The live services hold only the newest values.** `sge/imgw_save.sh` (cron every hour) polls them every 5 minutes for 65 minutes and
+  saves the new values in `run/imgw_live` (`[imgw] live_dir`), one small file per poll, removed after 30 days (`keep_days`). `eu_imgw`
+  (22:05 UTC) makes the hourly files of the last 48 h from them, after a gap back to its last good run.
+- **Interruptions.** While the saver does not run (empty crontab, full queue) the live values are lost; the telemetry archive, which appears
+  about a month later, fills those hours (not PR: that comes with the validated synop file, a week after the month). `eu_imgw` fails
+  (rc=1) if nothing was saved in the last 3 hours.
+- **Archives, every night**: telemetry months that appeared, and validated files of this and last year's folders that appeared or were
+  replaced since `[imgw] archive_since`; then the window files, and the monthly files of older months. What is done is noted in
+  `run/imgw_archive.json`, each part only after its files are written. IMGW answers a missing telemetry file with HTTP 200 and a page:
+  a file counts only if it is a zip. Order: live < telemetry < validated.
+- **Day definitions** (checked for 1951–2026): daily rain is 06→06 dated by the start day → `RR` of D+1; maximum and minimum are 18→18,
+  end day → `TAX`, `TAN`; the mean belongs to the calendar day → `TAM` (mean of 8 readings at synoptic, of 4 numbers at climate stations).
+  **Climate stations until 31 Dec 1970**: the evening reading labelled 18 was made at 20 UTC → hour 20, and maximum and minimum are 20→20 →
+  `imgw_Poland_TAX_20to20_*`, `imgw_Poland_TAN_20to20_*` (end day), never mixed with `TAX`, `TAN`.
+- Left out: status 8 (not measured), rain sums of several days (status Z, or a total right after days not measured at a rain gauge),
+  direction 999 (variable). Status 9 = 0 mm. The rain-gauge files before 2024 have no row for a dry day → 0 mm in months with rows.
+  No range checks: values as delivered (the telemetry has e.g. TA -221 in January 2008); quality control comes later.
+  No PR for Zakopane, Kasprowy Wierch and Śnieżka: the archive column holds another quantity there (659–1596), and it is empty today.
+- **Ids `IMGW<9-digit code>`**, never change them. WMO number 12NNN of the synoptic service = the code 3xxxxxNNN. Positions: where two of
+  the lists live / `kody_stacji.csv` / `feedcase/data/imgw_positions.csv` agree within 2 km, else in this order. The last one is from the
+  R package `climate` (github.com/bczernecki/climate, MIT licence, © 2020 Czernecki, Głogowski, Nowosad), because IMGW publishes no positions
+  of closed stations. Height: live, `kody_stacji.csv`, else the DEM. Stations without a position are not written (logged).
+- History by hand, one year per job: `sge/imgw_history.sh daily 1951 2026`, later `hourly`. After an interruption run the same command
+  again: finished years are skipped.
+- **Terms** (https://danepubliczne.imgw.pl/regulations): products need the line "Źródłem pochodzenia danych jest Instytut Meteorologii i
+  Gospodarki Wodnej – Państwowy Instytut Badawczy" and, when the data are processed, "Dane Instytutu Meteorologii i Gospodarki Wodnej –
+  Państwowego Instytutu Badawczego zostały przetworzone".
+
 ## One job per European country (1 Jan 2027)
 
 Every European stream runs in its own cycle `eu_<stream>` (`eu_dwd`, `eu_mf`, `eu_ukmo`, `eu_ea`, `eu_sepa`,
@@ -322,9 +363,9 @@ server therefore never delays another country.
   (`run/eu_<stream>_last_ok.txt`) + 3 h, both the normal window and the catch-up, capped at what the source keeps
   (`[cycle] eu_country_max_hours_by`: Estonia 3 h (snapshot, lost), Latvia 47 h (operational file; older hours from
   the archive file by hand), Met Office 7 days (bucket; PR and FG from the 48-h API are lost), Italy 10 days (job
-  time; older by hand), DWD, Lithuania, EA, SEPA 30 days; France has its own rule, up to 60 days). Longer gaps:
+  time; older by hand), DWD, Lithuania, EA, SEPA 30 days; Poland 29 days (saved live values); France has its own rule, up to 60 days). Longer gaps:
   `feedcase download … --from … --to …` by hand.
 - A new country: a provider module, a config block, a line in `[eu]`, one cron line `eu_<stream>`.
 - Monitor: the Europe jobs figure shows one series per country job (the stream's colour and marker); the status
-  limits allow about a day; the TA, stream and density maps use 12 UTC of yesterday, an hour every stream has (`[monitor] eu_extra_lag_h`); `eu_expected_jobs` = 34 (6 daily jobs, Latvia and Met Office 2, Estonia 24).
+  limits allow about a day; the TA, stream and density maps use 12 UTC of yesterday, an hour every stream has (`[monitor] eu_extra_lag_h`); `eu_expected_jobs` = 35 (7 daily jobs, Latvia and Met Office 2, Estonia 24).
 - `eu_hourly`, `eu_catchup`, `it_hourly`, `it_catchup` still exist for the change-over; they are no longer in the crontab.

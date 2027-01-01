@@ -31,6 +31,7 @@ mf = "mf_France"
 ukmo = "ukmo_UK"
 ea = "ea_England"
 sepa = "sepa_Scotland"
+imgw = "imgw_Poland"
 
 [eu]
 # European streams: data under {root}/eu/<nation>/raw/{hour01,day,month} (lowercase English;
@@ -44,6 +45,7 @@ mf = "france"
 ukmo = "uk"
 ea = "uk"
 sepa = "uk"
+imgw = "poland"
 
 [eu_pack]
 # feedcase eu-pack (docs/archive.md): closed periods of the European streams in zip files, hourly one per month,
@@ -124,6 +126,16 @@ url = "https://timeseries.sepa.org.uk/KiWIS/KiWIS"
 referer = "MET Norway feedcase"
 days_per_request = 10
 
+[imgw]
+# Poland, IMGW-PIB (feedcase/providers/imgw.py, docs/providers.md), no key. Terms: source line in every product
+url = "https://danepubliczne.imgw.pl"
+# the live services hold only the newest values: sge/imgw_save.sh saves them here (temporary, 10-minute values),
+# eu_imgw makes hourly files of them; removed after keep_days
+live_dir = "{root}/run/imgw_live"
+keep_days = 30
+# eu_imgw takes telemetry months from this month on and archive files dated from this day on; older ones by hand
+archive_since = "2026-12-01"
+
 [dmi]
 # DMI open data metObs (raw observations), no key; see feedcase/providers/dmi.py and the
 # project doc case_v3_dmi_design.md. Area = the CASE box: lon_min, lat_min, lon_max, lat_max
@@ -195,7 +207,7 @@ eu_country_hours_by = { italiameteo = 72, ee = 3, ukmo = 5 }
 # + 3 h, at most this many hours: what the source keeps (Estonia: a snapshot; Latvia: the operational file;
 # Met Office: the bucket, ~7 days; Italy: older than 10 days with the login)
 eu_country_max_hours = 240
-eu_country_max_hours_by = { ee = 3, lv = 47, ukmo = 168, italiameteo = 240, dwd = 720, lt = 720, ea = 720, sepa = 720 }
+eu_country_max_hours_by = { ee = 3, lv = 47, ukmo = 168, italiameteo = 240, dwd = 720, lt = 720, ea = 720, sepa = 720, imgw = 696 }
 it_catchup_hours = 72
 hourly_hours = 3          # hourly: hours H-2..H
 catchup_hours = 72        # catchup: the last 72 hours
@@ -405,6 +417,14 @@ daily = [
   # UK rain gauges (EA, SEPA): only precipitation; their own daily totals are RR_09to09 files
   { provider = "ea", input = "RR_1", fun = "sum", end_hour = 6, out = "RR", frac = 0.9 },
   { provider = "sepa", input = "RR_1", fun = "sum", end_hour = 6, out = "RR", frac = 0.9 },
+  # Poland (IMGW-PIB, 1 Jan 2027): as Germany; the official daily RR, TAX, TAN, TAM are separate window-free files
+  { provider = "imgw", input = "TA", fun = "mean", end_hour = 6, out = "TAMRR", frac = 0.9 },
+  { provider = "imgw", input = "TA", fun = "max", end_hour = 6, out = "TAXRR", frac = 0.9 },
+  { provider = "imgw", input = "TA", fun = "min", end_hour = 6, out = "TANRR", frac = 0.9 },
+  { provider = "imgw", input = "RR_1", fun = "sum", end_hour = 6, out = "RR", frac = 0.9 },
+  { provider = "imgw", input = "TA", fun = "max", end_hour = 18, out = "TAX", frac = 0.9 },
+  { provider = "imgw", input = "TA", fun = "min", end_hour = 18, out = "TAN", frac = 0.9 },
+  { provider = "imgw", input = "TA", fun = "mean", end_hour = 0, out = "TAM", frac = 0.9 },
   # Italy (ItaliaMeteo, 29 Dec 2026): window files from the hourly TA and RR_1, as lt
   { provider = "italiameteo", input = "TA", fun = "mean", end_hour = 6, out = "TAMRR", frac = 0.9 },
   { provider = "italiameteo", input = "TA", fun = "max", end_hour = 6, out = "TAXRR", frac = 0.9 },
@@ -506,8 +526,8 @@ providers = ["frost_Norway", "fmi_Finland", "smhi_Sweden", "dmi_Denmark"]
 # European streams ([eu] table) get their own "Europe" section (tables eu_*.csv, figures eu_*.png)
 # hours added to the freshness limits (warning 3 h, critical 6 h) of a stream whose source is slow
 # one job a day per country (1 Jan 2027): newest file, station-count hour and last job may be ~1 day old
-eu_extra_lag_h = { lt = 30, lv = 18, dwd = 30, mf = 30, ukmo = 32, ea = 31, sepa = 30, italiameteo = 30 }
+eu_extra_lag_h = { lt = 30, lv = 18, dwd = 30, mf = 30, ukmo = 32, ea = 31, sepa = 30, italiameteo = 30, imgw = 30 }
 # element of the status (default TA)
 eu_status_element = { ea = "RR_1", sepa = "RR_1" }
-eu_expected_jobs = 34     # one job a day per country (lt, dwd, mf, ea, sepa, italiameteo), lv and
+eu_expected_jobs = 35     # one job a day per country (lt, dwd, mf, ea, sepa, italiameteo, imgw), lv and
                           # ukmo twice (48 h sources), ee 24 (snapshot source); sge/crontab_case_v3.txt

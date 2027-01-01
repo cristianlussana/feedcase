@@ -249,6 +249,20 @@ def cmd_download(args: argparse.Namespace) -> int:
                 print(f"{y}: {len(part)} files, {sum(n for n, _ in part.values())} station lines", flush=True)
                 summary.update(part)
                 y += 1
+    elif args.provider == "imgw":
+        # history from the archives (the live service holds only the newest values); IMGW days --from .. --to
+        from .cycle import make_dem
+        from .providers.imgw import DAILY_CODES, HOURLY_CODES, make_imgw
+        table = HOURLY_CODES if args.what == "hourly" else DAILY_CODES
+        bad = [c for c in args.elements or () if c not in table]
+        if bad:
+            raise ConfigError(f"imgw {args.what} elements: {', '.join(table)} (not {', '.join(bad)})")
+        p = make_imgw(cfg, http, make_dem(cfg))
+        summary = p.history(args.what, _date(args.date_from), _date(args.date_to or args.date_from),
+                            tuple(args.elements or table), say=lambda t: print(t, flush=True))
+        if not summary:
+            print("ERROR imgw: nothing written", file=sys.stderr)
+            return 1
     elif args.provider == "italiameteo":
         # archive back-fill: one day at a time (one request per network), polite pause
         from .cycle import make_dem
@@ -493,6 +507,19 @@ def cmd_ukmo(args: argparse.Namespace) -> int:
     return 0
 
 
+def cmd_imgw_save(args: argparse.Namespace) -> int:
+    """Poland: save the newest values of the live services for a while (sge/imgw_save.sh, every hour)."""
+    from .http import Http
+    from .providers.imgw import make_imgw
+    cfg = load_config(args.config)
+    cfg.override_paths(args.path or [])
+    cfg.setup_tmp()
+    http = Http(timeout_connect=20, timeout_read=60, retries=1, user_agent=cfg.get("http", "user_agent", "feedcase"))
+    good = make_imgw(cfg, http).save(args.minutes, args.every)
+    print(f"imgw-save: {good} good replies, {http.requests} requests")
+    return 0 if good else 1
+
+
 def cmd_monitor(args: argparse.Namespace) -> int:
     """Monitor tables, figures and index.html (see feedcase/monitor)."""
     from .monitor.run import run_monitor
@@ -570,7 +597,7 @@ def main(argv: list[str] | None = None) -> int:
 
     d = sub.add_parser("download", help="download Frost v1, FMI or SMHI data (CASE v2 files)")
     d.add_argument("--config", required=True, help="TOML configuration file")
-    d.add_argument("--provider", required=True, choices=("frost", "fmi", "smhi", "dmi", "lt", "lv", "ee", "italiameteo", "dwd", "mf", "ea", "sepa"))
+    d.add_argument("--provider", required=True, choices=("frost", "fmi", "smhi", "dmi", "lt", "lv", "ee", "italiameteo", "dwd", "mf", "ea", "sepa", "imgw"))
     d.add_argument("--ea-source", default="archive", choices=("live", "archive", "both"),
                    help="ea: archive (default; quality flags, whole history), live or both")
     d.add_argument("--mf-source", default="archive", choices=("archive", "live"),
@@ -602,6 +629,14 @@ def main(argv: list[str] | None = None) -> int:
     uk.add_argument("--path", action="append", metavar="KEY=PATTERN",
                     help="override a configured path (repeatable)")
     uk.set_defaults(func=cmd_ukmo)
+
+    iw = sub.add_parser("imgw-save", help="Poland: save the live values of IMGW for an hour (sge/imgw_save.sh)")
+    iw.add_argument("--config", required=True, help="TOML configuration file")
+    iw.add_argument("--minutes", type=float, default=65, help="how long (default 65: runs overlap a little)")
+    iw.add_argument("--every", type=float, default=300, help="seconds between two polls (default 300)")
+    iw.add_argument("--path", action="append", metavar="KEY=PATTERN",
+                    help="override a configured path (repeatable)")
+    iw.set_defaults(func=cmd_imgw_save)
 
     cp = sub.add_parser("compare", help="compare CASE v2 and CASE v3 files of some days")
     cp.add_argument("--config", required=True, help="TOML configuration file")
@@ -660,7 +695,7 @@ def main(argv: list[str] | None = None) -> int:
     _setup_logging()
     if args.command == "aggregate" and args.date_to is None:
         args.date_to = args.date_from
-    if args.command == "download" and args.provider in ("frost", "fmi", "dmi", "lt", "lv", "ee", "italiameteo", "dwd", "mf", "ea", "sepa") and not args.date_from:
+    if args.command == "download" and args.provider in ("frost", "fmi", "dmi", "lt", "lv", "ee", "italiameteo", "dwd", "mf", "ea", "sepa", "imgw") and not args.date_from:
         p.error(f"{args.provider} downloads need --from")
     try:
         return args.func(args)

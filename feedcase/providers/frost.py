@@ -44,6 +44,7 @@ from pathlib import Path
 
 from ..config import DailyProduct
 from ..names import daily_path, hourly_path
+from ..http import HttpError
 from ..stationfile import Row, format_number, update_station_file
 
 log = logging.getLogger("feedcase.frost")
@@ -191,24 +192,51 @@ class Frost:
         self.instant_max_hours = int(cfg.get("frost", "instant_max_hours", 6))
         self.chunk_hours = int(cfg.get("frost", "chunk_hours", 24))
         self.missing_location: set[int] = set()
+        self.failed_elements: set[str] = set()    # elements skipped after a split (see _fetch_split)
+        # at most this many elements per request (0 = all in one); halved for the rest of the run
+        # whenever a request fails (Frost 503 for the all-element request from 1 Jan 2027)
+        self.max_elements = int(cfg.get("frost", "max_elements_per_request", 0))
 
     # ------------------------------------------------------------- requests
     def fetch(self, time: str, elements: list[Element]) -> list[Obs]:
-        els = {e.elementid: e for e in elements}
         out = []
         for ep in self.endpoints:
-            params = {"incobs": "true", "polygon": self.polygon, "time": time,
-                      "elementids": ",".join(els), "levels": "all", "sensors": "all",
-                      "qualitycodes": "all"}
-            resp = self.http.get(f"{self.url}/obs/{ep}/get", params=params)
-            if resp.status_code == 404:
-                continue
-            try:
-                reply = resp.json()
-            except ValueError as exc:
-                raise FrostError(f"Frost v1 {ep} {time}: reply is not JSON") from exc
-            out += parse_reply(reply, ep == "ranked", self.qok, els)
+            todo = list(elements)
+            while todo:
+                n = self.max_elements or len(todo)
+                out += self._fetch_split(ep, time, todo[:n])
+                todo = todo[n:]
         return out
+
+    def _fetch_split(self, ep: str, time: str, elements: list[Element]) -> list[Obs]:
+        """One request for all elements; if Frost still fails after the retries (e.g. HTTP 503
+        "upstream connect error", seen from 1 Jan 2027 02 UTC for the whole-area request with all
+        hourly elements), the element list is split in halves and tried again, down to single
+        elements. An element that fails alone is skipped (logged), so the others are still written."""
+        els = {e.elementid: e for e in elements}
+        params = {"incobs": "true", "polygon": self.polygon, "time": time,
+                  "elementids": ",".join(els), "levels": "all", "sensors": "all",
+                  "qualitycodes": "all"}
+        try:
+            resp = self.http.get(f"{self.url}/obs/{ep}/get", params=params)
+        except HttpError as exc:
+            if len(elements) == 1:
+                log.warning("Frost v1 %s %s %s: skipped, %s", ep, time, elements[0].elementid, exc)
+                self.failed_elements.add(elements[0].elementid)
+                return []
+            half = len(elements) // 2
+            self.max_elements = half if not self.max_elements else min(self.max_elements, half)
+            log.warning("Frost v1 %s %s: %d elements failed (%s); split in %d + %d", ep, time,
+                        len(elements), str(exc)[:120], half, len(elements) - half)
+            return (self._fetch_split(ep, time, elements[:half])
+                    + self._fetch_split(ep, time, elements[half:]))
+        if resp.status_code == 404:
+            return []
+        try:
+            reply = resp.json()
+        except ValueError as exc:
+            raise FrostError(f"Frost v1 {ep} {time}: reply is not JSON") from exc
+        return parse_reply(reply, ep == "ranked", self.qok, els)
 
     def _prio(self, o: Obs, prefer: str) -> tuple:
         """Series order: standard level first; then, with prefer = "base", base series by

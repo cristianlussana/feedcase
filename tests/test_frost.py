@@ -280,3 +280,50 @@ def test_series_choice_precipitation_ranked(cfg):
     cfg.sections["frost"]["prefer_hourly_elements"] = {"TA_010": "ranked"}
     with pytest.raises(FrostError, match="TA_010 follows TA"):
         Frost(cfg, None)
+
+
+def test_fetch_splits_on_503(cfg):
+    """Frost 503 for the big request (1 Jan 2027): split the elements in halves; a single element
+    that still fails is skipped, the others are read."""
+    import json
+    from feedcase.http import HttpError
+    from feedcase.providers.frost import EXTREMES, INSTANT, Frost
+    els = INSTANT + EXTREMES
+    bad = els[3].elementid
+    seen = []
+
+    def route(url, params):
+        ids = params["elementids"].split(",")
+        seen.append(len(ids))
+        if len(ids) > 3 or bad in ids:
+            raise HttpError("503 upstream connect error")
+        return FakeResponse(200, json.dumps({"data": {"tseries": []}}))
+    f = Frost(cfg, FakeHttp(route))
+    f.endpoints = ["ranked"]
+    assert f.fetch("2027-01-01T00:00:00Z/2027-01-01T01:00:00Z", els) == []
+    assert f.failed_elements == {bad}
+    assert seen[0] == len(els) and max(seen[1:]) < len(els)
+    assert sum(1 for n in seen if n == 1) >= 1
+
+
+def test_fetch_max_elements(cfg):
+    """max_elements_per_request chunks the element list; a failure halves it for the rest of the run."""
+    import json
+    from feedcase.http import HttpError
+    from feedcase.providers.frost import EXTREMES, INSTANT, Frost
+    els = INSTANT + EXTREMES
+    seen = []
+
+    def route(url, params):
+        n = len(params["elementids"].split(","))
+        seen.append(n)
+        if n > 4:
+            raise HttpError("503")
+        return FakeResponse(200, json.dumps({"data": {"tseries": []}}))
+    f = Frost(cfg, FakeHttp(route))
+    f.endpoints = ["ranked"]
+    f.fetch("2027-01-01T00:00:00Z/2027-01-01T01:00:00Z", els)
+    assert f.max_elements <= 4 and f.failed_elements == set()
+    seen.clear()
+    f.fetch("2027-01-01T01:00:00Z/2027-01-01T02:00:00Z", els)
+    assert max(seen) <= 4                        # no failed request in the next fetch

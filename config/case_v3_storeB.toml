@@ -251,6 +251,10 @@ TA_010 = [2830, 8135, 17090, 18240, 21680, 30280, 30305, 31560, 31700, 34680, 37
 UU = [21680, 33890, 76240, 84500]
 
 [frost]
+# at most this many elements per Frost request (0 = all in one request). Frost answers HTTP 503
+# "upstream connect error" to the all-element hourly request since 1 Jan 2027 02 UTC; a failed
+# request is split in halves anyway (and the smaller size kept for the rest of the run)
+max_elements_per_request = 0
 url = "https://frost-rc.met.no/api/v1"
 # curl config with user = "<client id>:<secret>" (chmod 600, never in the repo)
 credentials = "~/.config/case3/frost_curl.cfg"

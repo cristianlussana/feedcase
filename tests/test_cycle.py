@@ -332,3 +332,26 @@ def test_country_cycles(cfg, monkeypatch):
     assert country_of(cfg, "eu_hourly") is None and country_of(cfg, "eu_frost") is None
     with pytest.raises(ConfigError):
         Cycle(cfg, "eu_xx", t)
+
+
+def test_country_gap(cfg, monkeypatch):
+    """After a gap a country job reads back to its last good run + 3 h, capped by the source (1 Jan 2027)."""
+    monkeypatch.setattr("feedcase.cycle.aggregate_hours", lambda *a, **k: 0)
+    t = dt.datetime(2027, 1, 10, 19, 5)
+
+    def run(name, when):
+        calls = []
+        Cycle(cfg, name, when, factories(calls)).run()
+        return calls
+    run("eu_lt", t - dt.timedelta(days=5))                      # a good run, then 5 days of maintenance
+    h = [c for c in run("eu_lt", t) if c[1] == "hourly"][0]
+    assert h[3] - h[2] == dt.timedelta(hours=5 * 24 + 3 - 1)
+    h = [c for c in run("eu_lt", t + dt.timedelta(days=1)) if c[1] == "hourly"][0]
+    assert h[3] - h[2] == dt.timedelta(hours=47)                 # back to normal
+    run("eu_lv", t - dt.timedelta(days=5))
+    h = [c for c in run("eu_lv", t) if c[1] == "hourly"][0]
+    assert h[3] - h[2] == dt.timedelta(hours=46)                 # Latvia: the operational file (47 hours)
+    run("eu_dwd", t - dt.timedelta(days=20))
+    d = run("eu_dwd", t)
+    r = [c for c in d if c[1] == "hourly_products"]
+    assert r and [c for c in d if c[1] == "daily"][0][1:3][1] <= (t - dt.timedelta(days=20)).date()

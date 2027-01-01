@@ -191,6 +191,11 @@ it_hourly_hours = 3
 eu_country_hours = 48
 # ukmo: 5 h by observation time; its catch-up reads all files uploaded in the last 72 h
 eu_country_hours_by = { italiameteo = 72, ee = 3, ukmo = 5 }
+# after a gap (maintenance, outage) a country job reads back to its last good run (run/eu_<stream>_last_ok.txt)
+# + 3 h, at most this many hours: what the source keeps (Estonia: a snapshot; Latvia: the operational file;
+# Met Office: the bucket, ~7 days; Italy: older than 10 days with the login)
+eu_country_max_hours = 240
+eu_country_max_hours_by = { ee = 3, lv = 47, ukmo = 168, italiameteo = 240, dwd = 720, lt = 720, ea = 720, sepa = 720 }
 it_catchup_hours = 72
 hourly_hours = 3          # hourly: hours H-2..H
 catchup_hours = 72        # catchup: the last 72 hours

@@ -182,6 +182,7 @@ class Cycle:
         # factories(provider, cfg) -> provider object (tests replace them)
         self.factories = factories or {}
         self.results = []          # (provider, step, status, requests, retries, files, stations, seconds)
+        self.catchup_h = None      # country jobs: hours back, longer after a gap (run_country)
 
     def provider(self, name: str):
         if name in self.factories:
@@ -247,6 +248,9 @@ class Cycle:
         else:
             getattr(self, f"run_{self.name}")()
         return 1 if any(r[2] != "ok" for r in self.results) else 0
+
+    def _catchup_hours(self) -> int:
+        return int(self.catchup_h or self.opt("eu_catchup_hours", 72))
 
     def _hours(self, n: int):
         return [self.H - dt.timedelta(hours=k) for k in range(n - 1, -1, -1)]
@@ -336,12 +340,12 @@ class Cycle:
     def _ukrain_catchup(self, name: str):
         """UK rain gauges: the last 72 h (EA: live and archive with its quality flags) and the agency's own
         daily totals 09->09 of the last days (a day only after 10 UTC, when it is complete)."""
-        nh = int(self.opt("eu_catchup_hours", 72))
+        nh = self._catchup_hours()
         a, b = self.H - dt.timedelta(hours=nh - 1), self.H
         out = self.step(name, f"catchup {a:%Y-%m-%dT%H}..{b:%Y-%m-%dT%H}",
                         lambda p: p.hourly(a, b, "both") if name == "ea" else p.hourly(a, b))
         d1 = self.D if self.now.hour >= 10 else self.D - dt.timedelta(days=1)
-        d0 = d1 - dt.timedelta(days=int(self.opt("ukrain_daily_days", 10)) - 1)
+        d0 = d1 - dt.timedelta(days=max(int(self.opt("ukrain_daily_days", 10)), nh // 24 + 2) - 1)
         self.step(name, f"daily {d0}..{d1}", lambda p: p.daily(d0, d1))
         try:
             aggregate_hours(self.cfg, name, {self._hour_of(path) for path in out} - {None})
@@ -353,7 +357,7 @@ class Cycle:
     def _ukmo_catchup(self):
         """Met Office: station-hours of the files uploaded in the last 72 h (some come days late, so by
         upload time, not by observation time), then PR and FG from the DataHub API (~120 calls)."""
-        since = self.now - dt.timedelta(hours=int(self.opt("eu_catchup_hours", 72)))
+        since = self.now - dt.timedelta(hours=self._catchup_hours())
         out = self.step("ukmo", f"catchup uploaded since {since:%Y-%m-%dT%H}", lambda p: p.late(since))
         self.step("ukmo", "api PR FG", lambda p: p.api(self.now))
         try:
@@ -398,11 +402,11 @@ class Cycle:
     def _dwd_catchup(self):
         """DWD: hourly `recent` (PR at sea level, and hours the live runs missed) and the official daily
         values (RR +1 day, TAM), refreshed by DWD once a day."""
-        nh = int(self.opt("eu_catchup_hours", 72))
+        nh = self._catchup_hours()
         a, b = self.H - dt.timedelta(hours=nh - 1), self.H
         out = self.step("dwd", f"hourly recent {a:%Y-%m-%dT%H}..{b:%Y-%m-%dT%H}",
                         lambda p: p.hourly_products(a, b, "recent"))
-        d0 = self.D - dt.timedelta(days=int(self.opt("dwd_daily_days", 10)))
+        d0 = self.D - dt.timedelta(days=max(int(self.opt("dwd_daily_days", 10)), nh // 24 + 2))
         self.step("dwd", f"daily recent {d0}..{self.D}", lambda p: p.daily(d0, self.D, "recent"))
         touched = {self._hour_of(path) for path in out} - {None}
         try:
@@ -413,12 +417,27 @@ class Cycle:
         return out
 
     def run_country(self, p: str):
-        """One European country: the last eu_country_hours, then the stream's own catch-up."""
+        """One European country: the last eu_country_hours, then the stream's own catch-up. After a gap
+        (PPI maintenance, outage) both reach back to the last good run of this country + 3 h, capped at
+        what the source keeps ([cycle] eu_country_max_hours_by, default eu_country_max_hours)."""
         nh = int(dict(self.opt("eu_country_hours_by", {})).get(p, self.opt("eu_country_hours", 48)))
+        cap = int(dict(self.opt("eu_country_max_hours_by", {})).get(p, self.opt("eu_country_max_hours", 240)))
+        state = self.cfg.folder("run") / f"eu_{p}_last_ok.txt"
+        try:
+            last = dt.datetime.fromisoformat(state.read_text().strip())
+            gap = int((self.H - last).total_seconds() // 3600) + 3
+        except (OSError, ValueError):
+            gap = 0                       # first run: the normal window
+        self.catchup_h = max(int(self.opt("eu_catchup_hours", 72)), min(gap, cap))
+        if p != "ukmo":                   # ukmo: by observation time only the last hours; its catch-up
+            nh = max(nh, min(gap, cap))   # (files by upload time) covers the gap
+        if gap > 48:
+            log.warning("%s: last good run %s, reading %d h back (catch-up %d h)", self.name,
+                        state.read_text().strip() if state.exists() else "-", nh, self.catchup_h)
         got = {}
-        if p == "mf":                     # live API (H-23..H), official daily values, hourly archive
+        if p == "mf":                     # live API (H-23..H), official daily values, hourly archive (own gap logic)
             got.update(self._mf_catchup())
-        elif p in ("ea", "sepa"):         # last 72 h (EA live + archive) and the agency's daily totals
+        elif p in ("ea", "sepa"):         # last 72 h or more (EA live + archive) and the agency's daily totals
             got.update(self._ukrain_catchup(p))
         else:
             got.update(self._eu(nh, [p]).get(p, {}))
@@ -429,6 +448,11 @@ class Cycle:
         watch = {**EU_WATCH, **IT_WATCH}
         if p in watch:
             self.alerts({p: got}, watch={p: watch[p]}, state_name=f"eu_{p}_counts.json")
+        if self.results and all(r[2] == "ok" for r in self.results):
+            state.parent.mkdir(parents=True, exist_ok=True)
+            tmp = state.with_suffix(".part")
+            tmp.write_text(f"{self.H:%Y-%m-%dT%H}\n")
+            os.replace(tmp, state)
 
     def run_it_hourly(self):
         out = self._eu(int(self.opt("it_hourly_hours", 3)), ["italiameteo"])

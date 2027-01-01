@@ -318,6 +318,12 @@ server therefore never delays another country.
   Met Office 5 by observation time) and then the stream's own catch-up: DWD hourly `recent` and the official daily
   values; France the live API (H−23), the official daily values and the hourly archive (every night); Met Office the
   files uploaded in the last 72 h and the DataHub API; EA/SEPA the last 72 h and their daily totals.
+- **After a gap** (PPI maintenance, outage) a country job reads back to its last good run
+  (`run/eu_<stream>_last_ok.txt`) + 3 h, both the normal window and the catch-up, capped at what the source keeps
+  (`[cycle] eu_country_max_hours_by`: Estonia 3 h (snapshot, lost), Latvia 47 h (operational file; older hours from
+  the archive file by hand), Met Office 7 days (bucket; PR and FG from the 48-h API are lost), Italy 10 days (job
+  time; older by hand), DWD, Lithuania, EA, SEPA 30 days; France has its own rule, up to 60 days). Longer gaps:
+  `feedcase download … --from … --to …` by hand.
 - A new country: a provider module, a config block, a line in `[eu]`, one cron line `eu_<stream>`.
 - Monitor: the Europe jobs figure shows one series per country job (the stream's colour and marker); the status
   limits allow about a day; the TA, stream and density maps use 12 UTC of yesterday, an hour every stream has (`[monitor] eu_extra_lag_h`); `eu_expected_jobs` = 34 (6 daily jobs, Latvia and Met Office 2, Estonia 24).

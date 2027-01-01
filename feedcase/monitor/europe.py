@@ -64,8 +64,10 @@ def figures(cfg, s, geo, now: dt.datetime, jobs: pd.DataFrame, provider_status) 
     expected = int(cfg.get("monitor", "eu_expected_jobs", 50))
     written.append(plots.jobs_figure(ejobs, expected, st, out, "eu_jobs.png"))
     written.append(plots.freshness_figure(fresh, "TA", st, out, "eu_freshness_TA.png"))
-    # maps: stations per stream and TA values, newest hour with files (3 h back)
-    T = (now - dt.timedelta(hours=3)).replace(minute=0, second=0, microsecond=0)
+    # maps: stations per stream, TA values and density, at one fixed hour
+    # a fixed hour every stream has: most countries are fetched once a night (1 Jan 2027), so "now - 3 h"
+    # would be empty for them; 12 UTC of yesterday is in every stream by the time the page is drawn
+    T = dt.datetime.combine(now.date() - dt.timedelta(days=1), dt.time(12))
     frames = []
     for p, pre in provs.items():
         df = read_stations(cfg.folder("hour01", T, p) / f"{pre}_TA_{T:%Y%m%d%H}.txt")

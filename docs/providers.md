@@ -312,12 +312,13 @@ server therefore never delays another country.
 
 - **Once a day, in the night 18–06 UTC**, spread over the hours (a new country takes a free half hour).
   Exceptions: Estonia **hourly** (its source is a snapshot of the current hour), Latvia twice (its operational
-  file holds 48 h).
+  file holds 48 h), Met Office twice (20:05 and 04:05 UTC: PR and FG come from the DataHub API, which keeps
+  48 h and has no archive).
 - Each job reads the last `[cycle] eu_country_hours` (48; per stream `eu_country_hours_by`: Italy 72, Estonia 3,
   Met Office 5 by observation time) and then the stream's own catch-up: DWD hourly `recent` and the official daily
   values; France the live API (H−23), the official daily values and the hourly archive (every night); Met Office the
   files uploaded in the last 72 h and the DataHub API; EA/SEPA the last 72 h and their daily totals.
 - A new country: a provider module, a config block, a line in `[eu]`, one cron line `eu_<stream>`.
 - Monitor: the Europe jobs figure shows one series per country job (the stream's colour and marker); the status
-  limits allow about a day (`[monitor] eu_extra_lag_h`); `eu_expected_jobs` = 33 (7 daily jobs, Latvia 2, Estonia 24).
+  limits allow about a day; the TA, stream and density maps use 12 UTC of yesterday, an hour every stream has (`[monitor] eu_extra_lag_h`); `eu_expected_jobs` = 34 (6 daily jobs, Latvia and Met Office 2, Estonia 24).
 - `eu_hourly`, `eu_catchup`, `it_hourly`, `it_catchup` still exist for the change-over; they are no longer in the crontab.

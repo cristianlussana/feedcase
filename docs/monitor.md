@@ -52,7 +52,8 @@ complete day), `pws_elevation.png`, `pws_fylker.png`, `pws_map_fylke.png`. Table
 The European streams (`[eu]` table) are not in the main figures; their own section has a status
 table per stream (same rules as the main status), `eu_heat_hourly_<p>.png`, `eu_heat_daily_<p>.png`,
 `eu_jobs.png` (eu cycles only, expected `eu_expected_jobs` = 50 per day), `eu_freshness_TA.png`,
-`eu_map_streams.png` and `eu_map_TA.png` (extent from the stations); `eu_map_RR.png`: daily RR of yesterday on the CASE window 06→06 (end day) for every European
+`eu_map_streams.png` and `eu_map_TA.png` (12 UTC of yesterday, an hour every stream has since the
+countries run once a night; extent from the stations); `eu_map_RR.png`: daily RR of yesterday on the CASE window 06→06 (end day) for every European
 stream: its `RR_06to06` file from hourly RR_1, for DWD its official daily file (same period, more
 stations); the UK 09→09 files are not used; the status table gives the station count per stream;
 `eu_map_density_TA.png` and

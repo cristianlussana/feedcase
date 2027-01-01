@@ -500,5 +500,5 @@ providers = ["frost_Norway", "fmi_Finland", "smhi_Sweden", "dmi_Denmark"]
 eu_extra_lag_h = { lt = 30, lv = 18, dwd = 30, mf = 30, ukmo = 32, ea = 31, sepa = 30, italiameteo = 30 }
 # element of the status (default TA)
 eu_status_element = { ea = "RR_1", sepa = "RR_1" }
-eu_expected_jobs = 33     # one job a day per country (lt, dwd, mf, ukmo, ea, sepa, italiameteo),
-                          # lv twice, ee 24 (snapshot source); sge/crontab_case_v3.txt
+eu_expected_jobs = 34     # one job a day per country (lt, dwd, mf, ea, sepa, italiameteo), lv and
+                          # ukmo twice (48 h sources), ee 24 (snapshot source); sge/crontab_case_v3.txt

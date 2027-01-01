@@ -198,12 +198,18 @@ def jobs_figure(jobs: pd.DataFrame, expected: int, staging: Path, out: Path, nam
         return save(fig, staging, out, name)
     per_job = jobs.drop_duplicates(["start", "cycle"])
     ax = axes[0]
-    for c, color in CYCLE_COLOR.items():
+    present = list(dict.fromkeys(per_job["cycle"])) if len(per_job) else []
+    order = [c for c in CYCLE_COLOR if c in present] + sorted(c for c in present if c not in CYCLE_COLOR)
+    for c in order:
         d = per_job[per_job["cycle"] == c]
         if d.empty:
             continue
+        if c in CYCLE_COLOR:
+            color, marker = CYCLE_COLOR[c], "o"
+        else:                              # one country job "eu_<stream>": the stream's colour and marker
+            color, marker, _ = provider_style(c[3:])
         okd = d[d["rc"] == 0]
-        ax.scatter(okd["start"], okd["secs"] / 60, s=10, color=color, label=c, zorder=2)
+        ax.scatter(okd["start"], okd["secs"] / 60, s=10, color=color, marker=marker, label=c, zorder=2)
     bad = per_job[per_job["rc"] != 0]
     if not bad.empty:
         ax.scatter(bad["start"], bad["secs"] / 60, s=40, marker="x", color=CRIT, lw=2,

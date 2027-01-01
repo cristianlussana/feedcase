@@ -302,3 +302,22 @@ Only precipitation. `feedcase/providers/ukrain.py`.
   of ~17 MB per day; oldest gauge 1957) and `--provider sepa …` (10 days per request; ~220 credits per month).
 - Monitor: status from RR_1 (`eu_status_element`); one colour per nation, so all UK streams share one and differ by
   marker or hatch (only 7 validated colours).
+
+## One job per European country (1 Jan 2027)
+
+Every European stream runs in its own cycle `eu_<stream>` (`eu_dwd`, `eu_mf`, `eu_ukmo`, `eu_ea`, `eu_sepa`,
+`eu_italiameteo`, `eu_lt`, `eu_lv`, `eu_ee`): own lock, own log file and summary line, own ALERT state
+(`run/eu_<stream>_counts.json`), own cron line (`sge/crontab_case_v3.txt`), SGE priority -100. One failing or slow
+server therefore never delays another country.
+
+- **Once a day, in the night 18–06 UTC**, spread over the hours (a new country takes a free half hour).
+  Exceptions: Estonia **hourly** (its source is a snapshot of the current hour), Latvia twice (its operational
+  file holds 48 h).
+- Each job reads the last `[cycle] eu_country_hours` (48; per stream `eu_country_hours_by`: Italy 72, Estonia 3,
+  Met Office 5 by observation time) and then the stream's own catch-up: DWD hourly `recent` and the official daily
+  values; France the live API (H−23), the official daily values and the hourly archive (every night); Met Office the
+  files uploaded in the last 72 h and the DataHub API; EA/SEPA the last 72 h and their daily totals.
+- A new country: a provider module, a config block, a line in `[eu]`, one cron line `eu_<stream>`.
+- Monitor: the Europe jobs figure shows one series per country job (the stream's colour and marker); the status
+  limits allow about a day (`[monitor] eu_extra_lag_h`); `eu_expected_jobs` = 33 (7 daily jobs, Latvia 2, Estonia 24).
+- `eu_hourly`, `eu_catchup`, `it_hourly`, `it_catchup` still exist for the change-over; they are no longer in the crontab.

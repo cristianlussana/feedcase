@@ -649,7 +649,8 @@ def main(argv: list[str] | None = None) -> int:
     mn.add_argument("--now", help="UTC time YYYY-MM-DDTHH (tests, reruns)")
     mn.set_defaults(func=cmd_monitor)
     c = sub.add_parser("cycle", help="run one operational cycle (" + ", ".join(CYCLES) + ")")
-    c.add_argument("name", choices=CYCLES)
+    c.add_argument("name", help="one of " + ", ".join(CYCLES) + ", or eu_<stream> (one European country, "
+                   "e.g. eu_dwd; streams of the [eu] table)")
     c.add_argument("--config", required=True, help="TOML configuration file")
     c.add_argument("--now", help="pretend the current time is this hour (YYYY-MM-DDTHH, UTC), for tests and repairs")
     c.add_argument("--path", action="append", metavar="KEY=PATTERN",

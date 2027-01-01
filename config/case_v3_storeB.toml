@@ -187,6 +187,10 @@ mf_daily_days = 10         # official daily values: the last 10 days, every day
 mf_archive_every_days = 1  # hourly archive (1.1 GB, ~3 min): every day ...
 mf_archive_back_days = 10  # ... the last 10 days (at least the days since the last round + 3)
 it_hourly_hours = 3
+# one job per European country (eu_<stream>, 1 Jan 2027): hours read back, plus the stream's catch-up
+eu_country_hours = 48
+# ukmo: 5 h by observation time; its catch-up reads all files uploaded in the last 72 h
+eu_country_hours_by = { italiameteo = 72, ee = 3, ukmo = 5 }
 it_catchup_hours = 72
 hourly_hours = 3          # hourly: hours H-2..H
 catchup_hours = 72        # catchup: the last 72 hours
@@ -492,7 +496,9 @@ elevation_bands = [0, 100, 300, 500, 800, 1200]
 providers = ["frost_Norway", "fmi_Finland", "smhi_Sweden", "dmi_Denmark"]
 # European streams ([eu] table) get their own "Europe" section (tables eu_*.csv, figures eu_*.png)
 # hours added to the freshness limits (warning 3 h, critical 6 h) of a stream whose source is slow
-eu_extra_lag_h = { ukmo = 2, ea = 1 }
+# one job a day per country (1 Jan 2027): newest file, station-count hour and last job may be ~1 day old
+eu_extra_lag_h = { lt = 30, lv = 18, dwd = 30, mf = 30, ukmo = 32, ea = 31, sepa = 30, italiameteo = 30 }
 # element of the status (default TA)
 eu_status_element = { ea = "RR_1", sepa = "RR_1" }
-eu_expected_jobs = 100    # 48 eu_hourly + 2 eu_catchup + 48 it_hourly + 2 it_catchup
+eu_expected_jobs = 33     # one job a day per country (lt, dwd, mf, ukmo, ea, sepa, italiameteo),
+                          # lv twice, ee 24 (snapshot source); sge/crontab_case_v3.txt

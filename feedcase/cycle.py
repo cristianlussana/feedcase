@@ -50,6 +50,19 @@ EU_WATCH = {"lt": ("TA", "UU", "RR_1"),
 BALTIC = ("lt", "lv", "ee")
 # Italy (ItaliaMeteo) has its own cycles it_hourly / it_catchup and lock group "it" (decided 29 Dec 2026)
 IT_WATCH = {"italiameteo": ("TA", "RR_1")}
+# One job per European country (decided 1 Jan 2027): cycle "eu_<stream>" (e.g. eu_dwd), own lock, log
+# line, ALERT state and cron line, once a day in the night 18-06 UTC (Estonia, a snapshot source, hourly).
+# It reads the last [cycle] eu_country_hours (48; per stream in eu_country_hours_by) plus the stream's
+# catch-up (DWD recent and daily, France archive and daily, UK uploads and API, EA/SEPA daily).
+# eu_hourly / eu_catchup / it_hourly / it_catchup stay for the change-over only.
+
+
+def country_of(cfg: Config, name: str) -> str | None:
+    """Stream of a country cycle name "eu_<stream>", if it is a European stream ([eu] table)."""
+    if name in CYCLES or not name.startswith("eu_"):
+        return None
+    p = name[3:]
+    return p if p in cfg.sections.get("eu", {}) and p in cfg.providers else None
 
 
 class Busy(RuntimeError):
@@ -155,8 +168,10 @@ def aggregate_hours(cfg: Config, provider: str, hours) -> int:
 # ----------------------------------------------------------------- cycle
 class Cycle:
     def __init__(self, cfg: Config, name: str, now: dt.datetime | None = None, factories=None):
-        if name not in CYCLES:
-            raise ConfigError(f"unknown cycle {name!r} (one of {', '.join(CYCLES)})")
+        self.country = country_of(cfg, name)
+        if name not in CYCLES and self.country is None:
+            raise ConfigError(f"unknown cycle {name!r} (one of {', '.join(CYCLES)}, or eu_<stream> "
+                              f"for a stream of the [eu] table)")
         self.cfg = cfg
         self.name = name
         now = now or dt.datetime.now(dt.timezone.utc).replace(tzinfo=None)
@@ -227,7 +242,10 @@ class Cycle:
 
     # ------------------------------------------------------------- cycles
     def run(self) -> int:
-        getattr(self, f"run_{self.name}")()
+        if self.country:
+            self.run_country(self.country)
+        else:
+            getattr(self, f"run_{self.name}")()
         return 1 if any(r[2] != "ok" for r in self.results) else 0
 
     def _hours(self, n: int):
@@ -278,7 +296,7 @@ class Cycle:
         for name in providers if providers is not None else self.opt("eu_providers", list(BALTIC)):
             if name not in self.cfg.providers:
                 continue
-            if name == "ea" and self.now.minute < 30:   # whole days only (~30 MB): once an hour
+            if name == "ea" and self.name == "eu_hourly" and self.now.minute < 30:   # whole days (~30 MB): once an hour
                 continue
             a2 = a
             if name == "ea":     # the whole day is read anyway: late values of today's hours too
@@ -330,6 +348,7 @@ class Cycle:
         except Exception as exc:
             log.exception("%s %s aggregation failed: %s", self.name, name, exc)
             self.results.append((name, "aggregation", "FAIL", 0, 0, 0, 0, 0))
+        return out
 
     def _ukmo_catchup(self):
         """Met Office: station-hours of the files uploaded in the last 72 h (some come days late, so by
@@ -342,6 +361,7 @@ class Cycle:
         except Exception as exc:
             log.exception("%s ukmo aggregation failed: %s", self.name, exc)
             self.results.append(("ukmo", "aggregation", "FAIL", 0, 0, 0, 0, 0))
+        return out
 
     def _mf_catchup(self):
         """France: the live API again as far back as it goes (H-23); once a day the official daily values
@@ -349,7 +369,7 @@ class Cycle:
         (1.1 GB): ~440 rain gauges the API lacks, corrections, and gaps longer than the API's 24 h."""
         a = self.H - dt.timedelta(hours=min(23, int(self.opt("eu_catchup_hours", 72)) - 1))
         out = dict(self.step("mf", f"hourly {a:%Y-%m-%dT%H}..{self.H:%Y-%m-%dT%H}", lambda p: p.hourly(a, self.H)))
-        if self.H.hour in self.opt("mf_archive_hours", [14]):
+        if self.country == "mf" or self.H.hour in self.opt("mf_archive_hours", [14]):
             d0 = self.D - dt.timedelta(days=int(self.opt("mf_daily_days", 10)))
             self.step("mf", f"daily archive {d0}..{self.D}", lambda p: p.recent("daily", d0, self.D))
             state = self.cfg.folder("run") / "mf_archive_last.txt"      # day of the last good hourly round
@@ -373,6 +393,7 @@ class Cycle:
         except Exception as exc:
             log.exception("%s mf aggregation failed: %s", self.name, exc)
             self.results.append(("mf", "aggregation", "FAIL", 0, 0, 0, 0, 0))
+        return out
 
     def _dwd_catchup(self):
         """DWD: hourly `recent` (PR at sea level, and hours the live runs missed) and the official daily
@@ -389,6 +410,25 @@ class Cycle:
         except Exception as exc:
             log.exception("%s dwd aggregation failed: %s", self.name, exc)
             self.results.append(("dwd", "aggregation", "FAIL", 0, 0, 0, 0, 0))
+        return out
+
+    def run_country(self, p: str):
+        """One European country: the last eu_country_hours, then the stream's own catch-up."""
+        nh = int(dict(self.opt("eu_country_hours_by", {})).get(p, self.opt("eu_country_hours", 48)))
+        got = {}
+        if p == "mf":                     # live API (H-23..H), official daily values, hourly archive
+            got.update(self._mf_catchup())
+        elif p in ("ea", "sepa"):         # last 72 h (EA live + archive) and the agency's daily totals
+            got.update(self._ukrain_catchup(p))
+        else:
+            got.update(self._eu(nh, [p]).get(p, {}))
+            if p == "dwd":                # hourly `recent` (PR, yesterday's hours) and official daily values
+                got.update(self._dwd_catchup())
+            elif p == "ukmo":             # files uploaded late, then PR and FG from the API
+                got.update(self._ukmo_catchup())
+        watch = {**EU_WATCH, **IT_WATCH}
+        if p in watch:
+            self.alerts({p: got}, watch={p: watch[p]}, state_name=f"eu_{p}_counts.json")
 
     def run_it_hourly(self):
         out = self._eu(int(self.opt("it_hourly_hours", 3)), ["italiameteo"])
@@ -530,6 +570,7 @@ class Cycle:
 def run_cycle(cfg: Config, name: str, now: dt.datetime | None = None, factories=None) -> int:
     """Lock, log file, the cycle, summary line. Returns the exit code."""
     start = dt.datetime.now(dt.timezone.utc).replace(tzinfo=None)
+    cyc = Cycle(cfg, name, now, factories)          # an unknown name fails here, before any file is written
     logdir = cfg.folder("log", start)
     logdir.mkdir(parents=True, exist_ok=True)
     handler = logging.FileHandler(logdir / f"{start:%Y%m%dT%H%M%S}_{name}.log")
@@ -539,10 +580,9 @@ def run_cycle(cfg: Config, name: str, now: dt.datetime | None = None, factories=
     root.addHandler(handler)
     if root.level > logging.INFO or root.level == logging.NOTSET:
         root.setLevel(logging.INFO)
-    cyc = Cycle(cfg, name, now, factories)
     try:
         try:
-            with Lock(cfg, LOCK_GROUP[name], float(cfg.get("cycle", "lock_stale_minutes", 75))):
+            with Lock(cfg, LOCK_GROUP.get(name, name), float(cfg.get("cycle", "lock_stale_minutes", 75))):
                 log.info("cycle %s start (H=%s, job %s on %s)", name, cyc.H.strftime("%Y-%m-%dT%H"),
                          os.environ.get("JOB_ID", "-"), socket.gethostname())
                 rc = cyc.run()

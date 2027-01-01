@@ -201,10 +201,14 @@ def test_clean_logs(cfg):
     assert not old.exists() and not root.exists()
 
 
-def test_cli_cycle_unknown_name():
+def test_cli_cycle_unknown_name(tmp_path):
     from feedcase.cli import main
-    with pytest.raises(SystemExit):
-        main(["cycle", "weekly", "--config", str(CONFIG)])
+    try:                                   # (the name is checked by the cycle since eu_<stream>, 1 Jan 2027)
+        rc = main(["cycle", "weekly", "--config", str(CONFIG), "--path", f"root={tmp_path}/r"])
+    except SystemExit as exc:
+        rc = exc.code
+    assert rc not in (0, None)
+    assert not (tmp_path / "r" / "log").exists()         # no log or summary for an unknown name
 
 
 def test_dailylate_runs_compare(cfg):
@@ -299,3 +303,32 @@ def test_requests_of_the_keyed_api_are_counted(cfg):
     c.factories = {"mf": lambda cfg: obj}
     c.step("mf", "x", lambda p: {})
     assert c.results[-1][3:5] == (obj.http.requests + 4, obj.http.retried + 2)
+
+
+def test_country_cycles(cfg, monkeypatch):
+    """One job per European country (eu_<stream>, 1 Jan 2027): only that stream, its catch-up, own lock.
+    Minimal: which calls are made, no aggregation."""
+    from feedcase.config import ConfigError
+    from feedcase.cycle import country_of
+    monkeypatch.setattr("feedcase.cycle.aggregate_hours", lambda *a, **k: 0)
+    t = dt.datetime(2026, 12, 31, 19, 5)
+
+    def run(name):
+        calls = []
+        Cycle(cfg, name, t, factories(calls)).run()
+        return calls
+    dwd = run("eu_dwd")
+    assert {c[0] for c in dwd} == {"dwd"}
+    assert [c[1] for c in dwd][:1] == ["hourly"] and ("dwd", "hourly_products", "recent") in dwd
+    assert any(c[1] == "daily" for c in dwd)
+    h = [c for c in dwd if c[1] == "hourly"][0]
+    assert h[3] - h[2] == dt.timedelta(hours=47)                 # eu_country_hours = 48
+    ee = run("eu_ee")
+    assert [c[:2] for c in ee] == [("ee", "hourly")] and ee[0][3] - ee[0][2] == dt.timedelta(hours=2)
+    it = run("eu_italiameteo")
+    assert it[0][3] - it[0][2] == dt.timedelta(hours=71)
+    assert {c[1] for c in run("eu_mf")} >= {"hourly", "recent"}   # archive every night
+    assert [c[1] for c in run("eu_sepa")] == ["hourly", "daily"]
+    assert country_of(cfg, "eu_hourly") is None and country_of(cfg, "eu_frost") is None
+    with pytest.raises(ConfigError):
+        Cycle(cfg, "eu_xx", t)

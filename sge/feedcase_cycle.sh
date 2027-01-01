@@ -13,7 +13,7 @@
 # CONFIG defaults to config/case_v3_storeB.toml in the repo. Same SGE options as
 # CASE v2's case2.sh. Temporary files on Lustre (never /tmp).
 set -u
-CYCLE=${1:?cycle name: hourly, catchup, daily, dailylate, monthly, eu_hourly, eu_catchup, it_hourly or it_catchup}
+CYCLE=${1:?cycle name: hourly, catchup, daily, dailylate, monthly, or eu_<stream> (one European country, e.g. eu_dwd)}
 REPO=${FEEDCASE_REPO:-/home/klimatop/projects/r8/feedcase}
 CONFIG=${2:-$REPO/config/case_v3_storeB.toml}
 # TMPDIR on Lustre, next to the store of this config (case_real_v3/run/tmp)

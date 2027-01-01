@@ -36,7 +36,8 @@ CMP_SERIES = [("frost", "hour01", "TA"), ("frost", "hour01", "UU"), ("frost", "h
 def provider_status(prov: str, hourly: pd.DataFrame, jobs: pd.DataFrame, fresh: pd.DataFrame,
                     alerts: list[str], now: dt.datetime, element: str = "TA", extra_lag: float = 0.0) -> dict:
     """Traffic light of one provider: ok / warning / critical, with the reasons. extra_lag: hours
-    added to the freshness limits (a source that is slow by nature)."""
+    added to the freshness limits, the station-count hour and the job age (a source that is slow by
+    nature, or a European country fetched once a day)."""
     crit, warn, lines = [], [], []
     stamp = pd.Timestamp(now)
     f = fresh[(fresh["provider"] == prov) & (fresh["element"] == element)]
@@ -49,7 +50,7 @@ def provider_status(prov: str, hourly: pd.DataFrame, jobs: pd.DataFrame, fresh: 
             crit.append(f"newest {element} file {lag:.1f} h old")
         elif lag > 3 + extra_lag:
             warn.append(f"newest {element} file {lag:.1f} h old")
-    t = (stamp - pd.Timedelta(hours=3)).floor("h")
+    t = (stamp - pd.Timedelta(hours=3 + extra_lag)).floor("h")
     h = hourly[(hourly["provider"] == prov) & (hourly["element"] == element) & (hourly["time"] == t)]
     if not h.empty and pd.notna(h["n_v3"].iloc[0]):
         n, base = int(h["n_v3"].iloc[0]), h["baseline"].iloc[0]
@@ -65,7 +66,7 @@ def provider_status(prov: str, hourly: pd.DataFrame, jobs: pd.DataFrame, fresh: 
         if not okh.empty:
             age = (stamp - okh["end"].max()).total_seconds() / 3600
             lines.append(f"last ok hourly step: {age:.1f} h ago")
-            if age > 3:
+            if age > 3 + extra_lag:
                 crit.append(f"no ok hourly step for {age:.1f} h")
         day = j[j["start"] >= stamp - pd.Timedelta(hours=24)]
         nf, nr = int((~day["ok"]).sum()), int(day["retry"].sum())

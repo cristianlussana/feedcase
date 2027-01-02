@@ -447,6 +447,10 @@ class Imgw:
                             raise RuntimeError(f"IMGW archive: {f}: {len(v)} columns, not as in the header file")
                         ix = (len(v), [(c, h.index(c)) for c in want if c in h])
                     row = {c: v[i] for c, i in ix[1]}
+                    if not row["ROK"].strip().isdigit():       # column names (rain gauges August 2025: kansp, dorok ...)
+                        if all(x.strip().lower().endswith(c.lower()) for c, x in row.items()):
+                            continue
+                        raise RuntimeError(f"IMGW archive: {f}: line not understood: {','.join(v)[:200]}")
                     if years is None or int(row["ROK"]) in years:
                         yield row
 

@@ -202,6 +202,19 @@ def test_daily_history(cfg):
     assert value(cfg, "imgw_Poland_TAX_19691231.txt") is None                               # other years of the block
 
 
+def test_line_of_names(cfg):
+    """A file with a line of column names (rain gauges, August 2025): skipped if the order is right, else an error."""
+    names = "kansp,kapost,dorok,domc,dodz,dosmdb,dowsmdb,doroop\n"
+    f = "dobowe/opad/2025/2025_08_o.zip"
+    for head, ok in ((names, True), (names.replace("dosmdb,dowsmdb", "dowsmdb,dosmdb"), False)):
+        p = Imgw(cfg, FakeHttp(site({f: ("x", zipped(o_d_08_2025=head + f"{GAUGE},X,2025,08,01,0.8,,W\n"))})), Dem())
+        if ok:
+            assert p.days("dobowe/opad", [f]) == {("RR", dt.date(2025, 8, 2)): {GAUGE: 0.8}}
+        else:
+            with pytest.raises(RuntimeError, match="not understood"):
+                p.days("dobowe/opad", [f])
+
+
 def tele(y, m, ta):
     L = {"B00300S": [], "B00703A": [], "B00606S": [], "B00916A": [f"{AUTO};B00916A;{y}-{m:02d}-01 01:00;980"]}
     for k in range(0, 13):

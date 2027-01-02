@@ -18,8 +18,13 @@ run, older ones only once. Delete the folder to rebuild everything (first run ta
 
 ## Page
 - **Status**: per provider ok / warning / critical. Critical: newest TA file > 6 h old, TA stations
-  < 50 % of the 30-day median of that hour, no ok hourly step for 3 h, ALERT lines. Warning: newest TA
-  > 3 h old, TA < 80 % of the median, failed steps in the last 24 h.
+  < 50 % of the 30-day median of that hour, no ok hourly step for 3 h, ALERT lines of the last 3 h.
+  Warning: newest TA > 3 h old, TA < 80 % of the median, failed steps in the last 24 h, ALERT lines
+  3 to 24 h old (older ones are not shown).
+- **Status of the cycles** (tile "cycles"; hourly, catchup, daily, dailylate, monthly). Warning: no
+  completed run for longer than `cycle_max_age_h` (a run skipped because of the lock does not count),
+  or a job killed in the last 24 h: it has a job log but, 65 minutes after its start, no summary line
+  (2 January 2027: `daily` and `catchup` hung on Frost until SGE killed them, and no summary line said so).
 - **Heatmaps** per provider (hourly 7 days, daily 60 days): stations / 30-day median (hourly: same hour
   of day); dark = no file; right column = newest count.
 - **CASE v2 comparison**: stations per file in both systems; nightly `compare_*.txt` numbers (unknown,

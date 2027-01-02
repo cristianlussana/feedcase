@@ -299,3 +299,56 @@ def test_eu_daily_rr(tmp_path):
     put("lt", "06to06", 4)
     rr = daily_rr(cfg, {"dwd": "dwd_Germany", "ukmo": "ukmo_UK", "lt": "lt_Lithuania"}, D)
     assert rr.groupby("provider").size().to_dict() == {"dwd": 5, "lt": 4, "ukmo": 2}
+
+
+def test_alerts_old_and_recent(cfg):
+    """ALERT lines: critical for 3 h, then a warning, gone after 24 h."""
+    from feedcase.monitor.store import read_alerts
+    log = Path(cfg.paths["root"]) / "log"
+    log.mkdir(parents=True)
+    (log / "ALERT_20261219.txt").write_text(
+        "2026-12-19T03:04 frost PR: 0 stations in the last 3 hourly runs\n"
+        "2026-12-19T18:04 frost PR: 0 stations in the last 3 hourly runs\n")
+    t = pd.Timestamp("2026-12-19 18:00")
+    none = pd.DataFrame(columns=["provider", "element", "time"])
+    jobs = pd.DataFrame(columns=["provider", "ok", "what", "end", "start", "retry"])
+    fresh = pd.DataFrame({"run": [t], "provider": ["frost"], "element": ["TA"], "newest": [t], "lag_h": [1.0]})
+
+    def level(now, prov="frost"):
+        a = read_alerts(cfg, now)
+        return len(a), provider_status(prov, none, jobs, fresh.assign(provider=prov), a, now)["level"]
+    assert level(dt.datetime(2026, 12, 19, 18, 12)) == (2, "critical")
+    assert level(dt.datetime(2026, 12, 19, 20, 12), "fmi") == (2, "ok")
+    assert level(dt.datetime(2026, 12, 19, 22, 12)) == (2, "warning")
+    assert level(dt.datetime(2026, 12, 20, 12, 12)) == (1, "warning")      # 03:04 is over 24 h old
+    assert level(dt.datetime(2026, 12, 20, 18, 12)) == (0, "ok")
+
+
+def test_cycle_status_killed_and_late(cfg):
+    """As on 2 Jan 2027: daily jobs without a summary line, catch-up runs only skipped."""
+    from feedcase.monitor.run import cycle_status
+    from feedcase.monitor.store import read_jobs, unfinished_jobs
+    log = Path(cfg.paths["root"]) / "log"
+    (log / "2026/12").mkdir(parents=True)
+    step = "[x]=ok/req1/retry0/files1/lines1/1s"
+    (log / "summary_202612.txt").write_text(
+        f"2026-12-20T00:25:00 2026-12-20T00:50:00 dailylate rc=0 frost{step}\n"
+        f"2026-12-20T01:30:00 2026-12-20T01:31:00 monthly rc=0 monthly{step}\n"
+        f"2026-12-19T20:25:03 2026-12-19T20:29:00 daily rc=0 frost{step}\n"
+        "2026-12-20T07:25:00 2026-12-20T07:25:00 daily rc=0 -[lock]=skipped/req0/retry0/files0/lines0/0s\n"
+        f"2026-12-20T00:40:00 2026-12-20T00:50:00 catchup rc=0 frost{step}\n"
+        "2026-12-20T06:40:00 2026-12-20T06:40:00 catchup rc=0 -[lock]=skipped/req0/retry0/files0/lines0/0s\n"
+        f"2026-12-20T11:49:00 2026-12-20T12:00:00 hourly rc=1 frost{step}\n")
+    for n in ("20261219T202503_daily", "20261220T062503_daily", "20261220T072500_daily", "20261220T120400_hourly",
+              "20261220T060000_eu_dwd", "20261219T062503_daily"):
+        (log / f"2026/12/{n}.log").write_text("x")
+    s = MonitorSettings.from_config(cfg)
+    cycles = ("hourly", "catchup", "daily", "dailylate", "monthly")
+    killed = unfinished_jobs(cfg, NOW, cycles)
+    assert killed == [(dt.datetime(2026, 12, 20, 6, 25, 3), "daily")]   # not the running, old, skipped or eu ones
+    st = cycle_status(read_jobs(cfg, s, NOW), killed, NOW)
+    assert st["level"] == "warning"
+    assert st["reasons"] == ["killed in 24 h: 1 daily", "catchup: no completed run for 11 h",
+                             "daily: no completed run for 16 h"]
+    st = cycle_status(read_jobs(cfg, s, NOW), [], NOW, {"catchup": 24, "daily": 24})
+    assert st["level"] == "ok" and len(st["lines"]) == 5

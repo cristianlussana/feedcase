@@ -550,6 +550,8 @@ baseline_days = 30
 # files younger than this are counted again at every run (they may still change)
 recount_hours = 72
 expected_jobs = 112
+# "cycles" status: warning when the last completed run is older than this (h); skipped runs do not count
+cycle_max_age_h = { hourly = 2, catchup = 8, daily = 12, dailylate = 26, monthly = 26 }
 compare_v2 = true
 # maps: local Natural Earth copy (cartopy data_dir; never downloaded by the monitor) and the
 # 2024 fylker (lon/lat, fields fylkesnumm, fylkesnavn, SHAPE_Area in m2); DEM from [dem] file

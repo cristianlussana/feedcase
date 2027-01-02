@@ -250,14 +250,54 @@ def read_jobs(cfg: Config, s: MonitorSettings, now: dt.datetime) -> pd.DataFrame
     return df[df["start"] >= pd.Timestamp(start)].reset_index(drop=True)
 
 
-def read_alerts(cfg: Config, now: dt.datetime, days: int = 2) -> list[str]:
+def alert_time(line: str) -> dt.datetime | None:
+    """Time of an ALERT line as read_alerts gives it ("ALERT_20270101.txt: 2027-01-01T18:04 frost PR: ...")."""
+    try:
+        return dt.datetime.strptime(line.split(": ", 1)[1].split()[0], "%Y-%m-%dT%H:%M")
+    except (IndexError, ValueError):
+        return None
+
+
+def read_alerts(cfg: Config, now: dt.datetime, hours: float = 24) -> list[str]:
+    """ALERT lines of the last `hours` (a line without a readable time is kept)."""
     logdir = Path(cfg.paths["root"]) / "log"
-    out = []
-    for k in range(days):
-        p = logdir / f"ALERT_{now - dt.timedelta(days=k):%Y%m%d}.txt"
+    out, first = [], now - dt.timedelta(hours=hours)
+    d = now.date()
+    while d >= first.date():
+        p = logdir / f"ALERT_{d:%Y%m%d}.txt"
         if p.is_file():
-            out += [f"{p.name}: {l}" for l in p.read_text(errors="replace").splitlines() if l.strip()]
+            lines = [f"{p.name}: {l}" for l in p.read_text(errors="replace").splitlines() if l.strip()]
+            out += [l for l in lines if (alert_time(l) or now) >= first]
+        d -= dt.timedelta(days=1)
     return out
+
+
+def unfinished_jobs(cfg: Config, now: dt.datetime, cycles, hours: float = 24, running_minutes: float = 65) -> list[tuple]:
+    """(start, cycle) of the cycle jobs of the last `hours` that have a job log but no summary line: killed
+    (SGE stops a cycle job after 1 h). Jobs started in the last `running_minutes` may still run: left out."""
+    log_ = Path(cfg.paths["root"]) / "log"
+    first, last = now - dt.timedelta(hours=hours), now - dt.timedelta(minutes=running_minutes)
+    ended = set()
+    for m in _months(first, now):
+        p = log_ / f"summary_{m}.txt"
+        if p.is_file():
+            for line in p.read_text(errors="replace").splitlines():
+                w = line.split(None, 3)
+                if len(w) >= 3:
+                    ended.add((w[0], w[2]))
+    out = []
+    for m in _months(first, now):
+        for p in (log_ / m[:4] / m[4:]).glob("*T*_*.log"):
+            stamp, _, cycle = p.stem.partition("_")
+            if cycle not in cycles:
+                continue
+            try:
+                start = dt.datetime.strptime(stamp, "%Y%m%dT%H%M%S")
+            except ValueError:
+                continue
+            if first <= start <= last and (f"{start:%Y-%m-%dT%H:%M:%S}", cycle) not in ended:
+                out.append((start, cycle))
+    return sorted(out)
 
 
 # ------------------------------------------------------------------ comparison

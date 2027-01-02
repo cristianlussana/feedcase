@@ -17,8 +17,8 @@ import pandas as pd
 from ..config import Config, load_config
 from . import plots
 from .geo import BANDS, band_labels, hypsometry, load_geo, to_band
-from .store import (MonitorSettings, add_ratio, availability, read_alerts, read_compare,
-                    read_jobs, read_stations, update_daily_counts, update_freshness,
+from .store import (MonitorSettings, add_ratio, alert_time, availability, read_alerts, read_compare,
+                    read_jobs, read_stations, unfinished_jobs, update_daily_counts, update_freshness,
                     update_hourly_counts)
 
 log = logging.getLogger("feedcase.monitor")
@@ -31,6 +31,37 @@ V2_DAILY = [("frost", "RR", ""), ("frost", "TAN", ""), ("frost", "TAX", ""),
 CMP_SERIES = [("frost", "hour01", "TA"), ("frost", "hour01", "UU"), ("frost", "hour01", "PR"),
               ("frost", "hour01", "RR_1"), ("frost", "day", "RR"), ("frost", "day", "TAN"),
               ("frost", "day", "TAX")]
+
+
+# ALERT lines younger than this make a provider critical, older ones (up to 24 h) only a warning
+ALERT_RECENT_H = 3
+# hours since the last completed run of a Nordic cycle before the monitor warns: the longest pause in the
+# crontab (daily: 20:25 to 06:25) plus the run itself; [monitor] cycle_max_age_h
+CYCLE_MAX_AGE_H = {"hourly": 2, "catchup": 8, "daily": 12, "dailylate": 26, "monthly": 26}
+
+
+def cycle_status(jobs: pd.DataFrame, killed: list[tuple], now: dt.datetime, max_age: dict | None = None) -> dict:
+    """Traffic light of the Nordic cycles. Warning: no completed run for longer than `max_age` hours (a run
+    skipped because of the lock does not count), or a job of the last 24 h that never ended (`killed`)."""
+    limits = {**CYCLE_MAX_AGE_H, **(max_age or {})}
+    stamp, warn, lines = pd.Timestamp(now), [], []
+    for c, limit in limits.items():
+        j = jobs[(jobs["cycle"] == c) & (jobs["provider"] != "")] if not jobs.empty else jobs
+        if j.empty:
+            warn.append(f"{c}: no completed run")
+            continue
+        end = j["end"].max()
+        age = (stamp - end).total_seconds() / 3600
+        lines.append(f"last {c}: {end:%d %H:%M}Z")
+        if age > limit:
+            warn.append(f"{c}: no completed run for {age:.0f} h")
+    if killed:
+        n = {}
+        for _, c in killed:
+            n[c] = n.get(c, 0) + 1
+        warn.insert(0, "killed in 24 h: " + ", ".join(f"{k} {c}" for c, k in n.items()))
+        lines.append("killed: " + ", ".join(f"{c} {t:%d %H:%M}Z" for t, c in killed[-6:]))
+    return {"provider": "cycles", "level": "warning" if warn else "ok", "reasons": warn, "lines": lines}
 
 
 def provider_status(prov: str, hourly: pd.DataFrame, jobs: pd.DataFrame, fresh: pd.DataFrame,
@@ -75,7 +106,12 @@ def provider_status(prov: str, hourly: pd.DataFrame, jobs: pd.DataFrame, fresh: 
             warn.append(f"{nf} failed steps in 24 h")
     a = [x for x in alerts if prov in x or x.split(":")[-1].strip().startswith(prov)]
     if a:
-        crit.append(f"{len(a)} ALERT lines")
+        limit = now - dt.timedelta(hours=ALERT_RECENT_H)
+        last = max((t for t in map(alert_time, a) if t), default=now)
+        if last >= limit:
+            crit.append(f"{len(a)} ALERTs, last {last:%d %H:%M}Z")
+        else:
+            warn.append(f"{len(a)} old ALERTs, last {last:%d %H:%M}Z")
     level = "critical" if crit else "warning" if warn else "ok"
     return {"provider": prov, "level": level, "reasons": crit + warn, "lines": lines}
 
@@ -156,6 +192,8 @@ def run_monitor(cfg: Config, now: dt.datetime | None = None) -> list[Path]:
              len(hourly), len(daily), len(jobs), len(cmp))
 
     status = [provider_status(p, hourly, jobs, fresh, alerts, now) for p in s.providers]
+    limits = {**CYCLE_MAX_AGE_H, **(cfg.get("monitor", "cycle_max_age_h", {}) or {})}
+    status.append(cycle_status(jobs, unfinished_jobs(cfg, now, tuple(limits)), now, limits))
     written.append(plots.status_figure(status, st, out, "status.png"))
 
     # B heatmaps

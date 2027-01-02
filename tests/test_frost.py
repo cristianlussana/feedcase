@@ -91,7 +91,7 @@ def test_round_case_and_credentials(tmp_path):
 def test_hourly_vs_casev2(cfg):
     http = FakeHttp(route)
     Frost(cfg, http).hourly(H12, H12)
-    assert len(http.calls) == 4                      # ranked + base, instant and PT10M
+    assert len(http.calls) == 6                      # ranked + base, instant and PT10M
     new = files(cfg, "hour01")
     assert set(new) >= {f"frost_Norway_{c}_2026120112.txt" for c in
                         ("TA", "TA_010", "UU", "PR", "FF", "DD", "RR_1", "RR_010", "TAX_1", "TAN_1")}
@@ -217,7 +217,7 @@ def test_hourly_chunked_equals_instant(cfg, tmp_path):
         return route(url, q)
 
     Frost(c2, FakeHttp(route_chunk)).hourly(dt.datetime(2026, 12, 1, 6), dt.datetime(2026, 12, 1, 13))
-    assert len(calls) == 4                         # 8 hours > instant_max_hours: one chunk
+    assert len(calls) == 6                         # 8 hours > instant_max_hours: one chunk, 5 elements per request
     two = files(c2, "hour01")
     assert {k: {s: r.line() for s, r in v.items()} for k, v in two.items()} == \
            {k: {s: r.line() for s, r in v.items()} for k, v in one.items()}
@@ -299,6 +299,7 @@ def test_fetch_splits_on_503(cfg):
             raise HttpError("503 upstream connect error")
         return FakeResponse(200, json.dumps({"data": {"tseries": []}}))
     f = Frost(cfg, FakeHttp(route))
+    f.max_elements = 0                            # all elements in the first request
     f.endpoints = ["ranked"]
     assert f.fetch("2027-01-01T00:00:00Z/2027-01-01T01:00:00Z", els) == []
     assert f.failed_elements == {bad}

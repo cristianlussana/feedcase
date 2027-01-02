@@ -47,6 +47,12 @@ elements) for the instant elements and one for the 10-minute precipitation, rank
 base; the values at HH:00 are taken from the 1-minute series. One day then costs 4
 requests instead of 96 (33 minutes on 11–12 Dec 2026).
 
+**Elements per request** (`[frost] max_elements_per_request`, 5 since 2 January 2027; 0 = all
+in one request): since 1 January 2027 Frost v1 answers HTTP 503 after about 2 minutes to the
+whole-area request with all 10 hourly elements. With 5, the instant elements take two requests
+per endpoint, so 6 requests per hour instead of 4. A request that still fails after its retries
+is split in halves; an element that fails alone is skipped with a warning in the job log.
+
 ## Selection and values
 
 - Sensor 0; the element's standard level (TA, UU, precipitation, extremes 200 cm;

@@ -10,7 +10,8 @@
 
 H = the current hour (UTC), D = today (UTC). A provider that fails does not stop the
 others; the job exits with 1 if any step failed. Three lock groups (hourly+catchup,
-daily+dailylate, monthly): a cycle whose group is busy logs "skipped" and stops; a lock older
+daily+dailylate, monthly): a cycle whose group is busy logs "skipped" and stops (after waiting
+`lock_wait_minutes`, set for the catch-up); a lock older
 than `lock_stale_minutes` (job killed) is removed.
 """
 
@@ -72,30 +73,49 @@ class Busy(RuntimeError):
 
 # ----------------------------------------------------------------- lock
 class Lock:
-    def __init__(self, cfg: Config, group: str, stale_minutes: float):
+    """Lock file of a cycle group. A busy lock raises Busy at once, or after `wait_minutes`
+    (the catch-up waits for a slow hourly run instead of skipping, patch 0058)."""
+    poll_seconds = 10
+
+    def __init__(self, cfg: Config, group: str, stale_minutes: float, wait_minutes: float = 0):
         self.path = cfg.folder("run") / f"cycle_{group}.lock"
         self.stale = stale_minutes * 60
+        self.wait = wait_minutes * 60
 
     def __enter__(self):
         self.path.parent.mkdir(parents=True, exist_ok=True)
         info = json.dumps({"host": socket.gethostname(), "pid": os.getpid(),
                            "start": dt.datetime.now(dt.timezone.utc).isoformat(timespec="seconds"),
                            "job": os.environ.get("JOB_ID", "")})
-        for attempt in range(2):
+        t0 = time.monotonic()
+        removed = waiting = False
+        while True:
             try:
                 fd = os.open(self.path, os.O_CREAT | os.O_EXCL | os.O_WRONLY, 0o644)
             except FileExistsError:
-                age = time.time() - self.path.stat().st_mtime
-                if age > self.stale and attempt == 0:
-                    log.warning("stale lock %s (%.0f min old: %s) removed", self.path, age / 60,
-                                self.path.read_text().strip())
-                    self.path.unlink(missing_ok=True)
+                try:
+                    age = time.time() - self.path.stat().st_mtime
+                    holder = self.path.read_text().strip()
+                except FileNotFoundError:                # released just now: try again
                     continue
-                raise Busy(f"{self.path} held: {self.path.read_text().strip()}")
+                if age > self.stale and not removed:
+                    log.warning("stale lock %s (%.0f min old: %s) removed", self.path, age / 60, holder)
+                    self.path.unlink(missing_ok=True)
+                    removed = True
+                    continue
+                left = self.wait - (time.monotonic() - t0)
+                if left <= 0:
+                    raise Busy(f"{self.path} held: {holder}")
+                if not waiting:
+                    log.info("lock %s busy (%s): waiting up to %.0f min", self.path, holder, self.wait / 60)
+                    waiting = True
+                time.sleep(min(self.poll_seconds, left))
+                continue
             with os.fdopen(fd, "w") as f:
                 f.write(info + "\n")
+            if waiting:
+                log.info("lock %s free after %.0f s", self.path, time.monotonic() - t0)
             return self
-        raise Busy(str(self.path))
 
     def __exit__(self, *exc):
         self.path.unlink(missing_ok=True)
@@ -630,7 +650,8 @@ def run_cycle(cfg: Config, name: str, now: dt.datetime | None = None, factories=
         root.setLevel(logging.INFO)
     try:
         try:
-            with Lock(cfg, LOCK_GROUP.get(name, name), float(cfg.get("cycle", "lock_stale_minutes", 75))):
+            wait = float((cfg.get("cycle", "lock_wait_minutes", {}) or {}).get(name, 0))
+            with Lock(cfg, LOCK_GROUP.get(name, name), float(cfg.get("cycle", "lock_stale_minutes", 75)), wait):
                 log.info("cycle %s start (H=%s, job %s on %s)", name, cyc.H.strftime("%Y-%m-%dT%H"),
                          os.environ.get("JOB_ID", "-"), socket.gethostname())
                 rc = cyc.run()

@@ -224,6 +224,9 @@ alert_runs = 3            # ALERT after this many hourly runs with 0 stations
 # monthly cycle: months done (2 = previous and current)
 monthly_months = 2
 lock_stale_minutes = 75   # a lock older than this is removed (SGE h_rt is 1 h)
+# a cycle that finds its lock taken waits this long before it is skipped (default 0: skipped at once).
+# The wait counts in the 1 h of the SGE job
+lock_wait_minutes = { catchup = 20 }
 log_keep_days = 90
 
 [compare]
@@ -265,8 +268,9 @@ UU = [21680, 33890, 76240, 84500]
 [frost]
 # at most this many elements per Frost request (0 = all in one request). Frost answers HTTP 503
 # "upstream connect error" to the all-element hourly request since 1 Jan 2027 02 UTC; a failed
-# request is split in halves anyway (and the smaller size kept for the rest of the run)
-max_elements_per_request = 0
+# request is split in halves anyway (and the smaller size kept for the rest of the run).
+# 5 since 2 Jan 2027: 10 elements still failed (~15 min of retries in every run), 5 worked
+max_elements_per_request = 5
 url = "https://frost-rc.met.no/api/v1"
 # curl config with user = "<client id>:<secret>" (chmod 600, never in the repo)
 credentials = "~/.config/case3/frost_curl.cfg"

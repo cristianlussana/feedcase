@@ -158,6 +158,39 @@ def test_failure_does_not_stop_the_others(cfg):
     assert [c[0] for c in calls] == ["frost", "fmi", "smhi", "dmi"]
 
 
+def test_lock_wait(cfg, monkeypatch):
+    """A cycle with a lock wait takes the lock when it is released, and gives up after the wait."""
+    import feedcase.cycle as cy
+    clock, naps = [0.0], []
+    path = cfg.folder("run") / "cycle_hourly.lock"
+
+    def sleep(s):
+        naps.append(s)
+        clock[0] += s
+        if release and len(naps) == 3:
+            path.unlink()
+    monkeypatch.setattr(cy.time, "sleep", sleep)
+    monkeypatch.setattr(cy.time, "monotonic", lambda: clock[0])
+    release = False
+    with Lock(cfg, "hourly", 75):
+        with pytest.raises(Busy):
+            with Lock(cfg, "hourly", 75, wait_minutes=1):
+                pass
+        assert sum(naps) == 60 and path.exists()     # the holder keeps its lock
+        naps.clear()
+        release = True
+        with Lock(cfg, "hourly", 75, wait_minutes=20):
+            assert len(naps) == 3 and path.exists()
+        assert not path.exists()
+
+
+def test_lock_wait_only_catchup():
+    from pathlib import Path
+    from feedcase.config import load_config
+    c = load_config(Path(__file__).parents[1] / "config" / "case_v3_storeB.toml")
+    assert c.get("cycle", "lock_wait_minutes") == {"catchup": 20}
+
+
 def test_lock_busy_and_stale(cfg):
     with Lock(cfg, "hourly", 75):
         with pytest.raises(Busy):
@@ -183,6 +216,7 @@ def test_run_cycle_log_summary_and_skip(cfg):
     assert len(logs) == 1 and "cycle daily end, rc=0" in logs[0].read_text()
     line = (root / "log" / f"summary_{dt.datetime.now(dt.timezone.utc):%Y%m}.txt").read_text()
     assert " daily rc=0 " in line and "frost[daily 2026-12-10..2026-12-12]=ok/req2/retry1" in line
+    cfg.sections["cycle"]["lock_wait_minutes"] = {}          # no real waiting here: test_lock_wait
     with Lock(cfg, "hourly", 75):
         assert run_cycle(cfg, "catchup", NOW, factories(calls)) == 0
     assert "lock]=skipped" in (root / "log" / f"summary_{dt.datetime.now(dt.timezone.utc):%Y%m}.txt").read_text()

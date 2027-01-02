@@ -29,7 +29,8 @@ Expected run times (12–13 Dec 2026): hourly 4–5.5 min, catchup 8–9 min, da
 - **Locks**: `case_real_v3/run/cycle_hourly.lock` (hourly + catchup) and
   `cycle_daily.lock` (daily + dailylate) and `cycle_monthly.lock` (monthly), so two jobs never merge into the same files
   at once. A cycle whose lock is held logs "skipped" and stops (the next run or the
-  catch-up covers it). A lock older than `lock_stale_minutes` (75; SGE kills jobs at
+  catch-up covers it). The `catchup` first waits up to 20 minutes (`lock_wait_minutes`):
+  on 1 January 2027 slow Frost runs held the lock at :40 and the catch-up was skipped. A lock older than `lock_stale_minutes` (75; SGE kills jobs at
   1 h) is removed.
 - **Logs**: one file per job, `case_real_v3/log/%Y/%m/<start>_<cycle>.log`; one line
   per job in `case_real_v3/log/summary_%Y%m.txt` (per provider and step: status,

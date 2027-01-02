@@ -121,4 +121,5 @@ them from the CASE v3 daily files, for all three providers and every daily file:
   (`[cycle] monthly_months = 2`), so late daily values (up to 14 days, `dailylate`) reach
   the previous month. The current month gets temperature files from day 27–28 on and
   RR files on its last day.
-- By hand: `uv run feedcase monthly --config config/case_v3_storeB.toml --from 2026-11 --to 2026-12`.
+- By hand: `uv run feedcase monthly --config config/case_v3_storeB.toml --from 2026-11 --to 2026-12`
+  (`--provider imgw …`: only these providers).

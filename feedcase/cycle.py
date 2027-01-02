@@ -417,7 +417,7 @@ class Cycle:
             days = {dt.datetime.strptime(Path(path).stem[-8:], "%Y%m%d").date() for path in part
                     if self._hour_of(path) is None} | {h.date() for h in hours}
             for m in sorted({d.replace(day=1) for d in days if d < first}):
-                aggregate_month(self.cfg, m)
+                aggregate_month(self.cfg, m, ("imgw",))
         self.step("imgw", "archive", lambda p: p.archive(self.now, after))
 
     def _dwd_catchup(self):

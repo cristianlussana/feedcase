@@ -2,6 +2,7 @@
 # Poland (IMGW-PIB) history: SGE jobs per year, newest year first, one at a time. Run on the login node, by hand:
 #   sge/imgw_history.sh daily 1951 2026          official daily values, then the monthly files of the year
 #   sge/imgw_history.sh hourly 1951 2026         hourly files, then the window files and the monthly files of the year
+# The end of a year belongs to 1 January of the next one (rain 06->06, windows): that day and month are made again.
 #   sge/imgw_history.sh -n daily 1951 2026       only show what would be submitted
 # Jobs whose log has "end: exit 0" are skipped, so after an interruption (maintenance empties the queue) run the
 # same command again: only what is missing is submitted. A repeated job adds to its log; nothing is deleted.
@@ -40,7 +41,7 @@ K=${WHAT:0:1}
 for (( y=Y1; y>=Y0; y-- )); do
   sub "imgw_${K}_$y" download --provider imgw --what "$WHAT" --from "$y-01-01" --to "$y-12-31"
   if [ "$WHAT" = hourly ]; then
-    sub "imgw_${K}a_$y" aggregate --provider imgw --from "$y-01-01" --to "$y-12-31"
+    sub "imgw_${K}a_$y" aggregate --provider imgw --from "$y-01-01" --to "$((y+1))-01-01"
   fi
-  sub "imgw_${K}m_$y" monthly --from "$y-01" --to "$y-12"
+  sub "imgw_${K}m_$y" monthly --provider imgw --from "$y-01" --to "$((y+1))-01"
 done

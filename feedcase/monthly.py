@@ -61,14 +61,15 @@ class MonthlyResult:
     written: bool
 
 
-def daily_files(cfg: Config, month: dt.date) -> dict:
-    """{(provider, element, window): {day: path}} for the daily files of the month."""
-    prefixes = {v: k for k, v in cfg.providers.items()}
+def daily_files(cfg: Config, month: dt.date, providers=None) -> dict:
+    """{(provider, element, window): {day: path}} for the daily files of the month (providers: only these)."""
+    provs = [p for p in cfg.providers if not providers or p in providers]
+    prefixes = {cfg.providers[p]: p for p in provs}
     pat = re.compile(r"^(?P<prefix>[a-z]+_[A-Za-z]+)_(?P<el>[A-Za-z0-9]+(?:_(?:1|010))?)"
                      r"(?:_(?P<win>\d\dto\d\d))?_(?P<d>\d{8})\.txt$")
     out = defaultdict(dict)
     for day in month_days(month):
-        folders = {cfg.folder("day", day, prov) for prov in cfg.providers}
+        folders = {cfg.folder("day", day, prov) for prov in provs}
         for p in sorted(p for f in folders for p in storage.list_files(f)):
             m = pat.match(p.name)
             if not m or m.group("prefix") not in prefixes or m.group("d") != f"{day:%Y%m%d}":
@@ -110,15 +111,15 @@ def monthly_rows(files: dict, days: list[dt.date], fun: str, frac: float, frac_s
     return rows
 
 
-def aggregate_month(cfg: Config, month: dt.date) -> list[MonthlyResult]:
-    """All monthly files of one month (from the daily files on disk)."""
+def aggregate_month(cfg: Config, month: dt.date, providers=None) -> list[MonthlyResult]:
+    """All monthly files of one month (from the daily files on disk); providers: only of these."""
     month = month.replace(day=1)
     frac = float(cfg.get("monthly", "frac", 0.9))
     frac_sum = float(cfg.get("monthly", "frac_sum", 1.0))
     decimals = int(cfg.get("monthly", "decimals", 1))
     days = month_days(month)
     out = []
-    for (prov, el, win), files in sorted(daily_files(cfg, month).items(), key=lambda x: (x[0][0], x[0][1], x[0][2] or "")):
+    for (prov, el, win), files in sorted(daily_files(cfg, month, providers).items(), key=lambda x: (x[0][0], x[0][1], x[0][2] or "")):
         fun = fun_of(el)
         if fun is None:
             continue

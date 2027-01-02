@@ -371,7 +371,7 @@ def test_poland(cfg, monkeypatch):
     monthly files again for months the monthly cycle no longer does."""
     hours, months = [], []
     monkeypatch.setattr("feedcase.cycle.aggregate_hours", lambda cfg, p, h: hours.append(set(h)))
-    monkeypatch.setattr("feedcase.monthly.aggregate_month", lambda cfg, m: months.append(m))
+    monkeypatch.setattr("feedcase.monthly.aggregate_month", lambda cfg, m, p: p == ("imgw",) and months.append(m))
     t = dt.datetime(2027, 1, 10, 22, 5)
     for when, n in ((t - dt.timedelta(days=5), 48), (t, 5 * 24 + 3)):
         calls = []

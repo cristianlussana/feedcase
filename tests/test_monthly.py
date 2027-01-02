@@ -79,3 +79,18 @@ def test_cli_monthly(cfg, capsys, tmp_path):
     rc = main(["monthly", "--config", str(CONFIG), "--path", f"root={tmp_path}/case_real_v3",
                "--from", "2026-11"])
     assert rc == 0 and "2026-11 frost TAM: 1 stations (written)" in capsys.readouterr().out
+
+
+def test_cli_one_provider(cfg, capsys, tmp_path):
+    """--provider: the other providers' files are neither read nor written."""
+    from feedcase.cli import main
+    for d in NOV:
+        put(cfg, "frost", "TAM", d, [("METSN1:0", 2.0)])
+        put(cfg, "imgw", "TAM", d, [("IMGW249180010", 3.0)])
+    args = ["monthly", "--config", str(CONFIG), "--path", f"root={tmp_path}/case_real_v3", "--from", "2026-11"]
+    assert main([*args, "--provider", "imgw"]) == 0
+    out, m = capsys.readouterr().out, dt.date(2026, 11, 1)
+    assert "imgw" in out and "frost" not in out
+    assert values(monthly_path(cfg, "imgw", "TAM", m)) == {"IMGW249180010": "3"}
+    assert not monthly_path(cfg, "frost", "TAM", m).exists()
+    assert main([*args, "--provider", "xx"]) == 2

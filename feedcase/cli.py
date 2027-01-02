@@ -63,9 +63,12 @@ def cmd_monthly(args: argparse.Namespace) -> int:
     cfg = load_config(args.config)
     cfg.override_paths(args.path or [])
     cfg.setup_tmp()
+    unknown = [p for p in args.provider or () if p not in cfg.providers]
+    if unknown:
+        raise ConfigError(f"unknown provider: {', '.join(unknown)}")
     m, last = _month(args.month_from), _month(args.month_to or args.month_from)
     while m <= last:
-        for r in aggregate_month(cfg, m):
+        for r in aggregate_month(cfg, m, args.provider):
             w = f"_{r.window}" if r.window else ""
             print(f"{m:%Y-%m} {r.provider:5} {r.element}{w}: {r.stations} stations"
                   f"{' (written)' if r.written else ''}")
@@ -593,6 +596,7 @@ def main(argv: list[str] | None = None) -> int:
     mo.add_argument("--to", dest="month_to", help="last month YYYY-MM (default: --from)")
     mo.add_argument("--path", action="append", metavar="KEY=PATTERN",
                     help="override a configured path (repeatable)")
+    mo.add_argument("--provider", nargs="+", help="only these providers (default: all)")
     mo.set_defaults(func=cmd_monthly)
 
     d = sub.add_parser("download", help="download Frost v1, FMI or SMHI data (CASE v2 files)")

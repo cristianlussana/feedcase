@@ -34,7 +34,9 @@ v3cfg=/home/klimatop/projects/r8/feedcase/config/case_v3_storeB.toml
 # no summary line), and the country job that makes the hourly files and reads the archives
 3 * * * * /bin/rcron $qsub -p -100 -o $v3sge -j y $v3imgw $v3cfg
 5 22 * * * /bin/rcron $qsub -p -100 -o $v3sge -j y $v3job eu_imgw $v3cfg
-# free slots for new countries: 22:35 ... 04:35, every 30 min (04:05 is taken by eu_ukmo)
+# Netherlands: 10-minute files of the last 48 h, hourly, daily and gauge files that are new or were replaced
+35 22 * * * /bin/rcron $qsub -p -100 -o $v3sge -j y $v3job eu_knmi $v3cfg
+# free slots for new countries: 23:05 ... 04:35, every 30 min (04:05 is taken by eu_ukmo)
 # monitoring plots -> /lustre/storeB/project/metkl/senorge2/lab/case3_monitor
 12 */2 * * * /bin/rcron $qsub -o $v3sge -j y $v3mon $v3cfg
 # CASE v3 (feedcase) - end

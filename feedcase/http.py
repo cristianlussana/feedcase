@@ -9,6 +9,7 @@ or logs.
 from __future__ import annotations
 
 import logging
+import re
 import time
 from typing import Callable
 
@@ -94,7 +95,8 @@ class Http:
                     requests.exceptions.ContentDecodingError) as exc:
                 # ChunkedEncodingError = "Response ended prematurely": the server dropped the
                 # connection while sending the reply (Frost v1, 14 Dec 2026)
-                last = f"{type(exc).__name__}: {exc}"
+                # without the parameters of the address: they can hold a signature (KNMI downloads)
+                last = re.sub(r"\?[^\s'\")]*", "?...", f"{type(exc).__name__}: {exc}")
             if attempt + 1 < self.retries:
                 wait = self._wait(attempt, resp)
                 if wait >= self._left():

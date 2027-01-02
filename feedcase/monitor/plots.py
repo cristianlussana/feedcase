@@ -24,11 +24,12 @@ PROVIDER_COLOR = {"frost": SERIES[0], "fmi": SERIES[1], "smhi": SERIES[2], "dmi"
                   "lt": SERIES[4], "lv": SERIES[5], "ee": SERIES[6],
                   "italiameteo": SERIES[0], "dwd": SERIES[1], "mf": SERIES[3],
                   "imgw": SERIES[0],       # Poland: as Italy (far away on the map), own marker and hatch
+                  "knmi": SERIES[5],       # Netherlands: as Latvia (far away on the map), own marker and hatch
                   "ukmo": SERIES[2], "ea": SERIES[2], "sepa": SERIES[2]}   # one colour per nation (UK);
                   # Europe section only: frost is never drawn there
 # streams of one nation share the colour and differ by marker (figures with points) or hatch (bars)
-PROVIDER_MARKER = {"ea": "s", "sepa": "^", "imgw": "D"}
-PROVIDER_HATCH = {"ea": "////", "sepa": "....", "imgw": "xxxx"}
+PROVIDER_MARKER = {"ea": "s", "sepa": "^", "imgw": "D", "knmi": "v"}
+PROVIDER_HATCH = {"ea": "////", "sepa": "....", "imgw": "xxxx", "knmi": "\\\\\\\\"}
 
 
 def provider_style(p: str, i: int = 0) -> tuple[str, str, str]:

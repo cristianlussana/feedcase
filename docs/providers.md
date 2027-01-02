@@ -344,6 +344,43 @@ PPI on 1 Jan 2027 (project doc `case_v3_poland_design.md`). All times of the sou
   Gospodarki Wodnej – Państwowy Instytut Badawczy" and, when the data are processed, "Dane Instytutu Meteorologii i Gospodarki Wodnej –
   Państwowego Instytutu Badawczego zostały przetworzone".
 
+## Netherlands: KNMI (`knmi`), 2 Jan 2027
+
+Prefix `knmi_Netherlands`, data under `case_real_v3/eu/netherlands`. Code `feedcase/providers/knmi.py`. Checked with real data on PPI on
+2 Jan 2027 (project doc `case_v3_netherlands_design.md`). Source: KNMI Data Platform, Open Data API; free key in `[knmi] credentials`
+(`apikey = "..."`, chmod 600). Licence CC BY 4.0: name KNMI as the source. Quota 1000 requests per hour; one account only (KNMI's fair use).
+
+| CASE | 10-minute files (not validated, ~15 min late) | hourly files (unvalidated ~04:30 UTC the next day; validated mostly the next morning) |
+|---|---|---|
+| FF, DD | **ff, dd at HH:00** | FF, DD (whole m/s, 10 degrees): only stations the file lacks |
+| FG | **highest of the six gff** | FX (whole m/s): only stations the file lacks |
+| TAX_1, TAN_1 | **highest tx, lowest tn of the six** | – |
+| TA, UU | ta (else t10), rh (else rh10) at HH:00: only stations the file lacks | **T, U** |
+| PR (sea level) | pp at HH:00, as above | **P** |
+| RR_1 | R1H at HH:00, as above | **RH** |
+
+- **Bold = the main source**, which replaces what is there. The other one only adds stations, so the order in which files come does not
+  matter: values are there the same night and are replaced by the (validated) hourly ones when those appear. Not done: a value that KNMI
+  removes in the validated file stays, and corrections of the wind in validated files are not taken over.
+- **Time stamps**: UTC, end of the interval inside the file. The NAME of hourly and daily files has the start
+  (`hourly-observations-20270101-23.nc` = hour 00 of 2 Jan), of 10-minute files the end. The time inside is used; an unexpected one is an error.
+- **Every night** (`eu_knmi`, 22:35 UTC): the 10-minute files of the last 48 h (~290 requests), then every hourly, daily and gauge file of the
+  last 40 days (`back_days`, not before `files_since`) that is new or was replaced, newest first; a validated file hides the unvalidated one.
+  Files read are noted in `run/knmi_files.json` (delete it to have them all again). With fewer than `keep_requests` requests left in the hour the job
+  stops there, without an error, and goes on the next night. A used-up quota is answered with HTTP 403 "Quota exceeded": the job fails (rc=1) and the
+  next night reads back to the last good run.
+- **After a gap** the 10-minute files go back at most 96 h (quota); the hourly files fill older hours, with coarse wind and no TAX_1/TAN_1. Better
+  values for such a period, by hand: `feedcase download --provider knmi --what hourly --from ... --to ...`, then `feedcase aggregate`.
+- **Daily**: window files from the hourly ones, TAX/TAN/TAXRR/TANRR from TAX_1/TAN_1 (as France). `knmi_Netherlands_TAM` = KNMI's TG (00-24 UTC). KNMI's TN, TX
+  and RH are also 00-24 UTC, which is not the CASE day → not written.
+- **Volunteer rain gauges** (`regensom_*.txt`, ~170-210 gauges a day, once a day, not validated): 08→08 UTC, dated by the end day →
+  `knmi_Netherlands_RR_08to08_*`, never mixed with `RR_06to06`. Ids `KNMIN<number>`; positions in whole km of the Dutch grid (so up to ~0.7 km off),
+  height from the DEM.
+- Ids `KNMI<WMO number>` = last five digits of the WIGOS id. ~48 stations with temperature, 33 with rain, ~60 with wind, incl. the North Sea platforms
+  (their height is that of the deck). Left out: the Caribbean stations (`bbox`) and direction 990 (variable). No range checks.
+- History (hourly from 1951, daily from 1901, 10-minute from 2012) is a separate step: with the normal key it takes weeks; KNMI gives a bulk key by e-mail,
+  good for one download of a data set. `feedcase download --provider knmi` waits by itself when the quota is used up.
+
 ## One job per European country (1 Jan 2027)
 
 Every European stream runs in its own cycle `eu_<stream>` (`eu_dwd`, `eu_mf`, `eu_ukmo`, `eu_ea`, `eu_sepa`,
@@ -363,9 +400,9 @@ server therefore never delays another country.
   (`run/eu_<stream>_last_ok.txt`) + 3 h, both the normal window and the catch-up, capped at what the source keeps
   (`[cycle] eu_country_max_hours_by`: Estonia 3 h (snapshot, lost), Latvia 47 h (operational file; older hours from
   the archive file by hand), Met Office 7 days (bucket; PR and FG from the 48-h API are lost), Italy 10 days (job
-  time; older by hand), DWD, Lithuania, EA, SEPA 30 days; Poland 29 days (saved live values); France has its own rule, up to 60 days). Longer gaps:
+  time; older by hand), DWD, Lithuania, EA, SEPA 30 days; Poland 29 days (saved live values); Netherlands 4 days (10-minute files; its hourly files 40 days); France has its own rule, up to 60 days). Longer gaps:
   `feedcase download … --from … --to …` by hand.
 - A new country: a provider module, a config block, a line in `[eu]`, one cron line `eu_<stream>`.
 - Monitor: the Europe jobs figure shows one series per country job (the stream's colour and marker); the status
-  limits allow about a day; the TA, stream and density maps use 12 UTC of yesterday, an hour every stream has (`[monitor] eu_extra_lag_h`); `eu_expected_jobs` = 35 (7 daily jobs, Latvia and Met Office 2, Estonia 24).
+  limits allow about a day; the TA, stream and density maps use 12 UTC of yesterday, an hour every stream has (`[monitor] eu_extra_lag_h`); `eu_expected_jobs` = 36 (8 daily jobs, Latvia and Met Office 2, Estonia 24).
 - `eu_hourly`, `eu_catchup`, `it_hourly`, `it_catchup` still exist for the change-over; they are no longer in the crontab.

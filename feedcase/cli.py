@@ -266,6 +266,19 @@ def cmd_download(args: argparse.Namespace) -> int:
         if not summary:
             print("ERROR imgw: nothing written", file=sys.stderr)
             return 1
+    elif args.provider == "knmi":
+        # Netherlands: every file of the period, one day at a time; waits when the quota (1000 requests/h) is used up
+        from .cycle import make_dem
+        from .providers.knmi import make_knmi
+        if args.elements:
+            raise ConfigError("knmi: a file holds all elements, --elements is not possible")
+        read = _hour if args.what == "hourly" else _date
+        summary = make_knmi(cfg, http, make_dem(cfg)).history(
+            args.what, read(args.date_from), read(args.date_to or args.date_from), args.knmi_source,
+            say=lambda t: print(t, flush=True))
+        if not summary:
+            print("ERROR knmi: nothing written", file=sys.stderr)
+            return 1
     elif args.provider == "italiameteo":
         # archive back-fill: one day at a time (one request per network), polite pause
         from .cycle import make_dem
@@ -601,11 +614,13 @@ def main(argv: list[str] | None = None) -> int:
 
     d = sub.add_parser("download", help="download Frost v1, FMI or SMHI data (CASE v2 files)")
     d.add_argument("--config", required=True, help="TOML configuration file")
-    d.add_argument("--provider", required=True, choices=("frost", "fmi", "smhi", "dmi", "lt", "lv", "ee", "italiameteo", "dwd", "mf", "ea", "sepa", "imgw"))
+    d.add_argument("--provider", required=True, choices=("frost", "fmi", "smhi", "dmi", "lt", "lv", "ee", "italiameteo", "dwd", "mf", "ea", "sepa", "imgw", "knmi"))
     d.add_argument("--ea-source", default="archive", choices=("live", "archive", "both"),
                    help="ea: archive (default; quality flags, whole history), live or both")
     d.add_argument("--mf-source", default="archive", choices=("archive", "live"),
                    help="mf: archive (default; data.gouv.fr, whole history) or live (API, last 23 h)")
+    d.add_argument("--knmi-source", default="both", choices=("10min", "hourly", "both"),
+                   help="knmi hourly: 10-minute files (2012-; wind, TAX_1/TAN_1), hourly files (1951-) or both (default)")
     d.add_argument("--dwd-period", default="recent", choices=("now", "recent", "historical"),
                    help="dwd: now (10-min, today), recent (~550 days) or historical (back-fill)")
     d.add_argument("--pause", default=2.5, type=float,
@@ -699,7 +714,7 @@ def main(argv: list[str] | None = None) -> int:
     _setup_logging()
     if args.command == "aggregate" and args.date_to is None:
         args.date_to = args.date_from
-    if args.command == "download" and args.provider in ("frost", "fmi", "dmi", "lt", "lv", "ee", "italiameteo", "dwd", "mf", "ea", "sepa", "imgw") and not args.date_from:
+    if args.command == "download" and args.provider in ("frost", "fmi", "dmi", "lt", "lv", "ee", "italiameteo", "dwd", "mf", "ea", "sepa", "imgw", "knmi") and not args.date_from:
         p.error(f"{args.provider} downloads need --from")
     try:
         return args.func(args)

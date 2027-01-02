@@ -76,6 +76,11 @@ class Fake:
         self._maybe_fail()
         return {}
 
+    def changed(self, today):
+        self.calls.append((self.name, "changed", today))
+        self._maybe_fail()
+        return {"knmi_Netherlands_TA_2026121512.txt": (48, None), "knmi_Netherlands_RR_08to08_20261215.txt": (190, None)}
+
     def check_saver(self, now):
         self.calls.append((self.name, "saver", now))
         return {}
@@ -95,7 +100,7 @@ class Fake:
 
 
 def factories(calls, failing=(), stations=1):
-    return {n: (lambda cfg, n=n: Fake(cfg, n, calls, n in failing, stations)) for n in ("frost", "fmi", "smhi", "dmi", "lt", "lv", "ee", "italiameteo", "dwd", "mf", "ukmo", "ea", "sepa", "imgw")}
+    return {n: (lambda cfg, n=n: Fake(cfg, n, calls, n in failing, stations)) for n in ("frost", "fmi", "smhi", "dmi", "lt", "lv", "ee", "italiameteo", "dwd", "mf", "ukmo", "ea", "sepa", "imgw", "knmi")}
 
 
 def test_days_touched():
@@ -414,6 +419,19 @@ def test_poland(cfg, monkeypatch):
         assert calls[0][3] - calls[0][2] == dt.timedelta(hours=n - 1)
     assert {dt.datetime(2026, 9, 1, 12)} in hours
     assert months[:2] == [dt.date(2026, 9, 1), dt.date(2026, 10, 1)]
+
+
+def test_netherlands(cfg, monkeypatch):
+    """eu_knmi: 10-minute files (48 h; after a gap at most 96 h), then the files that changed, and their window files."""
+    hours = []
+    monkeypatch.setattr("feedcase.cycle.aggregate_hours", lambda cfg, p, h: hours.append(set(h)) or 0)
+    t = dt.datetime(2027, 1, 20, 22, 35)
+    for when, n in ((t - dt.timedelta(days=12), 48), (t, 96)):
+        calls = []
+        assert Cycle(cfg, "eu_knmi", when, factories(calls)).run() == 0
+        assert [c[1] for c in calls] == ["hourly", "changed"] and calls[1][2] == when.date()
+        assert calls[0][3] - calls[0][2] == dt.timedelta(hours=n - 1)
+    assert {dt.datetime(2026, 12, 15, 12)} in hours
 
 
 @pytest.mark.parametrize("name", ["hourly", "catchup", "daily", "dailylate"])

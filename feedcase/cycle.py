@@ -48,7 +48,8 @@ EU_WATCH = {"lt": ("TA", "UU", "RR_1"),
             "mf": ("TA", "UU", "PR", "FF", "FG", "RR_1", "TAX_1"),
             "ukmo": ("TA", "UU", "FF", "RR_1"),
             "ea": ("RR_1",), "sepa": ("RR_1",),
-            "imgw": ("TA", "UU", "FF", "RR_1")}
+            "imgw": ("TA", "UU", "FF", "RR_1"),
+            "knmi": ("TA", "UU", "PR", "FF", "RR_1", "TAX_1")}
 BALTIC = ("lt", "lv", "ee")
 # Italy (ItaliaMeteo) has its own cycles it_hourly / it_catchup and lock group "it" (decided 29 Dec 2026)
 IT_WATCH = {"italiameteo": ("TA", "RR_1")}
@@ -227,6 +228,9 @@ class Cycle:
         if name == "imgw":
             from .providers.imgw import make_imgw
             return make_imgw(self.cfg, http, make_dem(self.cfg))
+        if name == "knmi":
+            from .providers.knmi import make_knmi
+            return make_knmi(self.cfg, http, make_dem(self.cfg))
         if name == "italiameteo":
             from .providers.italiameteo import ItaliaMeteo
             return ItaliaMeteo(self.cfg, http, make_dem(self.cfg))
@@ -494,6 +498,10 @@ class Cycle:
             if p == "imgw":               # does the saver run? then the archives
                 self.step("imgw", "saver", lambda q: q.check_saver(self.now))
                 self._imgw_archive()
+            elif p == "knmi":             # hourly, daily and gauge files that are new or were replaced
+                out = self.step("knmi", "changed files", lambda q: q.changed(self.D))
+                self._aggregate("knmi", out)
+                got.update(out)
             elif p == "dwd":              # hourly `recent` (PR, yesterday's hours) and official daily values
                 got.update(self._dwd_catchup())
             elif p == "ukmo":             # files uploaded late, then PR and FG from the API

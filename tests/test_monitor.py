@@ -257,7 +257,7 @@ def test_status_extra_lag():
 
 
 def test_europe_stream_styles(tmp_path):
-    """Streams drawn together: the same colour only within a nation (Poland shares Italy's, all 7 are in use), and then
+    """Streams drawn together: the same colour only within a nation (Poland shares Italy's and the Netherlands Latvia's, all 7 are in use), and then
     another marker and hatch.
     The jobs figure works with more streams than validated colours."""
     from feedcase.monitor import plots
@@ -270,7 +270,7 @@ def test_europe_stream_styles(tmp_path):
         for q in provs[:i]:
             a, b = plots.provider_style(p), plots.provider_style(q)
             if a[0] == b[0]:
-                assert c.nation(p) == c.nation(q) or {p, q} == {"imgw", "italiameteo"}, (p, q)
+                assert c.nation(p) == c.nation(q) or {p, q} in ({"imgw", "italiameteo"}, {"knmi", "lv"}), (p, q)
                 assert a[1] != b[1] and a[2] != b[2], (p, q)
     t = pd.Timestamp("2026-12-30 09:09")
     jobs = pd.DataFrame([{"start": t, "cycle": "eu_hourly", "secs": 60.0, "rc": 0, "provider": p,

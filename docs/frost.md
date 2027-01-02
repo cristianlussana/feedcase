@@ -53,6 +53,21 @@ whole-area request with all 10 hourly elements. With 5, the instant elements tak
 per endpoint, so 6 requests per hour instead of 4. A request that still fails after its retries
 is split in halves; an element that fails alone is skipped with a warning in the job log.
 
+**Today only as single times** (`[frost] today_single_times`, 2 January 2027): Frost v1 hangs
+(HTTP 504 after 5 minutes) on every longer interval that reaches into the current UTC day, also
+6 hours or RR alone; single times of today and intervals before today work. So:
+- daily values of today: RR at 06:00; from 18 UTC also the 12-hour extremes at 06:00 and 18:00.
+  TAM, and TAX/TAN of the stations that need the 10-minute extremes (~230, mostly road weather
+  stations), come after midnight (`dailylate`);
+- catch-up: the intervals stop at midnight; of today only hours that lack one of the ten usual
+  files are asked, one by one, the oldest first, at most `today_max_hours` (4) per run.
+`feedcase download` follows the same rules (more than 6 hours of today: ask them in parts).
+Set the key to `false` when Frost is healthy again.
+
+**Time limit**: in a cycle no Frost request goes on later than `[cycle] frost_max_minutes` (40)
+after the start of the job. The step is then `FAIL`, the files written before it stay and are
+aggregated, and the job ends normally and releases its lock.
+
 ## Selection and values
 
 - Sensor 0; the element's standard level (TA, UU, precipitation, extremes 200 cm;

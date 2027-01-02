@@ -62,3 +62,33 @@ def test_dropped_reply_is_retried():
     h, waits = make([requests.exceptions.ChunkedEncodingError("Response ended prematurely"),
                      FakeResponse(200, "ok")])
     assert h.get("https://x").status_code == 200 and waits == [1] and h.retried == 1
+
+
+def test_deadline(monkeypatch):
+    """set_deadline: shorter timeouts, no wait beyond it, no request after it."""
+    import feedcase.http as fh
+    clock, seen = [0.0], []
+    monkeypatch.setattr(fh.time, "monotonic", lambda: clock[0])
+
+    class Session:
+        headers = {}
+
+        def get(self, url, timeout=None, **kw):
+            seen.append(timeout)
+            clock[0] += 300
+            r = fh.requests.Response()
+            r.status_code = 504
+            r._content = b"upstream request timeout"
+            return r
+
+    def sleep(s):
+        clock[0] += s
+    h = fh.Http(session=Session(), sleep=sleep)
+    h.set_deadline(1000)
+    with pytest.raises(fh.DeadlineError):
+        h.get("http://x")
+    assert seen == [(20, 600), (20, 600), (20, 310)] and clock[0] == 990   # the wait of 120 s is not started
+    clock[0] = 5000
+    with pytest.raises(fh.DeadlineError):
+        h.get("http://x")
+    assert len(seen) == 3                          # nothing asked after the deadline

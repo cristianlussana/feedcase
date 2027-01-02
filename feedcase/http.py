@@ -23,6 +23,10 @@ class HttpError(RuntimeError):
     pass
 
 
+class DeadlineError(HttpError):
+    """The time allowed for all requests of this client is used up (`set_deadline`)."""
+
+
 class Http:
     def __init__(self, timeout_connect: float = 20, timeout_read: float = 600,
                  retries: int = 5, backoff: list[float] | tuple[float, ...] = (30, 60, 120),
@@ -39,6 +43,14 @@ class Http:
         self.auth_retries = max(0, int(auth_retries))
         self.requests = 0
         self.retried = 0
+        self.deadline: float | None = None        # time.monotonic() after which nothing is asked any more
+
+    def set_deadline(self, seconds: float) -> None:
+        """No request, retry or wait goes on for longer than `seconds` from now (DeadlineError)."""
+        self.deadline = time.monotonic() + seconds
+
+    def _left(self) -> float:
+        return float("inf") if self.deadline is None else self.deadline - time.monotonic()
 
     @classmethod
     def from_config(cls, cfg, auth=None) -> "Http":
@@ -62,9 +74,13 @@ class Http:
         n401 = 0
         for attempt in range(self.retries):
             resp = None
+            left = self._left()
+            if left <= 1:
+                raise DeadlineError(f"{url}: no time left for this client ({last or 'not asked'})")
             try:
                 self.requests += 1
-                resp = self.session.get(url, params=params, timeout=self.timeout, auth=self.auth,
+                timeout = self.timeout if left > max(self.timeout) else tuple(min(t, left) for t in self.timeout)
+                resp = self.session.get(url, params=params, timeout=timeout, auth=self.auth,
                                         **({"headers": headers} if headers else {}))
                 if resp.status_code in (200, 404):
                     return resp
@@ -81,6 +97,8 @@ class Http:
                 last = f"{type(exc).__name__}: {exc}"
             if attempt + 1 < self.retries:
                 wait = self._wait(attempt, resp)
+                if wait >= self._left():
+                    raise DeadlineError(f"{url}: no time left for another try ({last})")
                 self.retried += 1
                 log.warning("GET %s failed (%s), retry %d/%d in %.0f s",
                             url, last, attempt + 1, self.retries - 1, wait)

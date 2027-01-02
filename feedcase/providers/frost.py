@@ -44,7 +44,7 @@ from pathlib import Path
 
 from ..config import DailyProduct
 from ..names import daily_path, hourly_path
-from ..http import HttpError
+from ..http import DeadlineError, HttpError
 from ..stationfile import Row, format_number, update_station_file
 
 log = logging.getLogger("feedcase.frost")
@@ -79,6 +79,8 @@ TAN_10 = Element("TAN", "min(air_temperature PT10M)", 200, 1)
 MIN_10M = 130            # 10-minute extremes needed for TAX/TAN (90 % of 144, CASE rule)
 PRECIP = ("RR_1", "RR_010", "RR")
 FINE = ("PT1M", "PT10M")
+# files every hour has (FG and DG have few or no stations)
+HOUR_FILES = ("TA", "TA_010", "UU", "PR", "FF", "DD", "RR_1", "RR_010", "TAX_1", "TAN_1")
 
 
 class FrostError(RuntimeError):
@@ -102,6 +104,10 @@ def round_case(value: float, decimals: int) -> float:
 
 def ts(t: dt.datetime) -> str:
     return t.strftime("%Y-%m-%dT%H:%M:%SZ")
+
+
+def _hours(a: dt.datetime, b: dt.datetime) -> list[dt.datetime]:
+    return [a + dt.timedelta(hours=k) for k in range(int((b - a).total_seconds() // 3600) + 1)]
 
 
 @dataclass
@@ -196,6 +202,12 @@ class Frost:
         # at most this many elements per request (0 = all in one); halved for the rest of the run
         # whenever a request fails (Frost 503 for the all-element request from 1 Jan 2027)
         self.max_elements = int(cfg.get("frost", "max_elements_per_request", 0))
+        # today (UTC) only as single times, never as a long interval (Frost v1 hangs on them from
+        # 2 Jan 2027: HTTP 504 after 5 min); see `daily_rows` and `hourly`
+        self.today_single = bool(cfg.get("frost", "today_single_times", False))
+        self.today_max_hours = int(cfg.get("frost", "today_max_hours", 4))
+        self.clock = lambda: dt.datetime.now(dt.timezone.utc).replace(tzinfo=None)
+        self.done: dict = {}                      # files written so far (kept when a later request fails)
 
     # ------------------------------------------------------------- requests
     def fetch(self, time: str, elements: list[Element]) -> list[Obs]:
@@ -219,6 +231,8 @@ class Frost:
                   "qualitycodes": "all"}
         try:
             resp = self.http.get(f"{self.url}/obs/{ep}/get", params=params)
+        except DeadlineError:
+            raise
         except HttpError as exc:
             if len(elements) == 1:
                 log.warning("Frost v1 %s %s %s: skipped, %s", ep, time, elements[0].elementid, exc)
@@ -281,6 +295,7 @@ class Frost:
             path = (hourly_path(self.cfg, "frost", code, when) if kind == "hourly"
                     else daily_path(self.cfg, "frost", code, when))
             summary[str(path)] = (len(rr), update_station_file(path, rr))
+        self.done.update(summary)
         return summary
 
     # ------------------------------------------------------------- hourly
@@ -325,7 +340,9 @@ class Frost:
     def hourly(self, start: dt.datetime, end: dt.datetime) -> dict:
         """Hours start..end. Up to `instant_max_hours` hours: one instant request per
         hour (ranked + base); longer spans (catch-up): one request per `chunk_hours`
-        hours, the values at HH:00 taken from the 1-minute series."""
+        hours, the values at HH:00 taken from the 1-minute series. With `today_single_times`
+        these intervals stop at midnight; of today only hours that lack a file are asked, one
+        by one, the oldest first, at most `today_max_hours` (the hourly runs did the others)."""
         summary = {}
         nh = int((end - start).total_seconds() // 3600) + 1
         if nh <= self.instant_max_hours:
@@ -336,7 +353,16 @@ class Frost:
                 log.info("frost hourly %s done (%.0f s)", h.strftime("%Y-%m-%dT%H"), time.monotonic() - t0)
                 h += dt.timedelta(hours=1)
             return summary
-        c0 = start
+        today = dt.datetime.combine(self.clock().date(), dt.time())
+        if self.today_single and end >= today:
+            todo = [h for h in _hours(max(start, today), end) if self._lacks_file(h)]
+            if len(todo) > self.today_max_hours:
+                log.warning("frost hourly: %d hours of today lack a file, only the first %d are asked now",
+                            len(todo), self.today_max_hours)
+            end_past = today - dt.timedelta(hours=1)
+        else:
+            todo, end_past = [], end
+        c0, end = start, end_past
         while c0 <= end:
             c1 = min(end, c0 + dt.timedelta(hours=self.chunk_hours - 1))
             t0 = time.monotonic()
@@ -350,7 +376,15 @@ class Frost:
                      c1.strftime("%Y-%m-%dT%H"), time.monotonic() - t0)
             del inst, p10
             c0 = c1 + dt.timedelta(hours=1)
+        for h in todo[:self.today_max_hours]:
+            t0 = time.monotonic()
+            summary.update(self._write(self.hourly_rows(h), "hourly"))
+            log.info("frost hourly %s (today, file missing) done (%.0f s)", h.strftime("%Y-%m-%dT%H"),
+                     time.monotonic() - t0)
         return summary
+
+    def _lacks_file(self, hour: dt.datetime) -> bool:
+        return any(not hourly_path(self.cfg, "frost", c, hour).exists() for c in HOUR_FILES)
 
     # ------------------------------------------------------------- daily
     def daily_rows(self, day: dt.date) -> dict:
@@ -362,7 +396,19 @@ class Frost:
         d0 = dt.datetime.combine(day, dt.time())
         span = f"{ts(d0)}/{ts(d0 + dt.timedelta(days=1))}"
         rows = defaultdict(list)
-        obs = self.fetch(span, [RR_D, TAM_D, TAX_12, TAN_12])
+        now = self.clock()
+        single = self.today_single and day >= now.date()
+        if single:
+            # today: only the stamps that exist already, each as a single time; the 12-hour extremes
+            # need both 06 and 18 UTC. TAM and the 10-minute extremes come when the day is over
+            obs = []
+            if now >= d0 + dt.timedelta(hours=18):
+                obs += self.fetch(ts(d0 + dt.timedelta(hours=6)), [RR_D, TAX_12, TAN_12])
+                obs += self.fetch(ts(d0 + dt.timedelta(hours=18)), [TAX_12, TAN_12])
+            elif now >= d0 + dt.timedelta(hours=6):
+                obs += self.fetch(ts(d0 + dt.timedelta(hours=6)), [RR_D])
+        else:
+            obs = self.fetch(span, [RR_D, TAM_D, TAX_12, TAN_12])
         best = self.best(obs, prefer=self.prefer_daily)
         t06, t18, t23 = (ts(d0 + dt.timedelta(hours=h)) for h in (6, 18, 23))
         ext = defaultdict(dict)
@@ -382,7 +428,7 @@ class Frost:
                 have[e.code].add(st)
         # 10-minute extremes over (D-1 18:00, D 18:00]
         a10, b10 = d0 - dt.timedelta(hours=6), d0 + dt.timedelta(hours=18)
-        obs10 = self.fetch(f"{ts(a10)}/{ts(b10 + dt.timedelta(minutes=10))}", [TAX_10, TAN_10])
+        obs10 = [] if single else self.fetch(f"{ts(a10)}/{ts(b10 + dt.timedelta(minutes=10))}", [TAX_10, TAN_10])
         lo, hi = ts(a10), ts(b10)
         per = defaultdict(dict)
         for (el, st, tt), o in self.best(obs10, prefer=self.prefer_daily).items():

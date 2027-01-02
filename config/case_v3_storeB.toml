@@ -227,6 +227,8 @@ lock_stale_minutes = 75   # a lock older than this is removed (SGE h_rt is 1 h)
 # a cycle that finds its lock taken waits this long before it is skipped (default 0: skipped at once).
 # The wait counts in the 1 h of the SGE job
 lock_wait_minutes = { catchup = 20 }
+# no Frost request later than this after the start of the job (SGE kills it at 60, and the lock stays for 75)
+frost_max_minutes = 40
 log_keep_days = 90
 
 [compare]
@@ -271,6 +273,11 @@ UU = [21680, 33890, 76240, 84500]
 # request is split in halves anyway (and the smaller size kept for the rest of the run).
 # 5 since 2 Jan 2027: 10 elements still failed (~15 min of retries in every run), 5 worked
 max_elements_per_request = 5
+# true: today (UTC) is asked only as single times. From 2 Jan 2027 Frost hangs (HTTP 504 after 5 min) on every
+# longer interval that reaches into today. false = the normal requests, when Frost is healthy again
+today_single_times = true
+# catch-up with today_single_times: hours of today that lack a file, asked one by one (~4 min each), at most
+today_max_hours = 4
 url = "https://frost-rc.met.no/api/v1"
 # curl config with user = "<client id>:<secret>" (chmod 600, never in the repo)
 credentials = "~/.config/case3/frost_curl.cfg"

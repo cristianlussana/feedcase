@@ -328,3 +328,96 @@ def test_fetch_max_elements(cfg):
     seen.clear()
     f.fetch("2027-01-01T01:00:00Z/2027-01-01T02:00:00Z", els)
     assert max(seen) <= 4                        # no failed request in the next fetch
+
+
+# ------------------------------------------------------------- today as single times (patch 0060)
+def _frost_at(cfg, now, route_):
+    f = Frost(cfg, FakeHttp(route_))
+    f.clock = lambda: now
+    return f
+
+
+def _whole_day(url, p):
+    """A single time, answered from the saved replies of the whole day."""
+    assert "/" not in p["time"]
+    r = route(url, dict(p, time="2026-12-01T00:00:00Z/2026-12-02T00:00:00Z",
+                        elementids="sum(precipitation_amount P1D)")).json()
+    for s in r["data"]["tseries"]:
+        s["observations"] = [o for o in s["observations"] if o["time"] == p["time"]]
+    return FakeResponse(200, json.dumps(r))
+
+
+@pytest.mark.parametrize("hour, times", [
+    (5, set()), (12, {"2026-12-01T06:00:00Z"}), (19, {"2026-12-01T06:00:00Z", "2026-12-01T18:00:00Z"})])
+def test_daily_today_single_times(cfg, hour, times):
+    """Today: no interval is asked, only the stamps that exist; a past day as before."""
+    day = dt.date(2026, 12, 1)
+    f = _frost_at(cfg, dt.datetime(2026, 12, 1, hour, 25), _whole_day)
+    f.daily(day, day)
+    assert {p["time"] for _, p in f.http.calls} == times
+    got = files(cfg, "day")
+    assert ("frost_Norway_RR_20261201.txt" in got) == (hour >= 6)
+    assert ("frost_Norway_TAX_20261201.txt" in got) == (hour >= 18)
+    assert "frost_Norway_TAM_20261201.txt" not in got
+
+
+def test_daily_today_same_values(cfg, tmp_path):
+    """RR, TAX and TAN asked as single times are those of the whole-day request (12-hour stations)."""
+    day = dt.date(2026, 12, 1)
+    _frost_at(cfg, dt.datetime(2026, 12, 1, 19, 25), _whole_day).daily(day, day)
+    one = files(cfg, "day")
+    c2 = load_config(CONFIG)
+    c2.override_paths([f"root={tmp_path}/whole"])
+    _frost_at(c2, dt.datetime(2026, 12, 2, 7), route).daily(day, day)
+    two = files(c2, "day")
+    for c in ("RR", "TAX", "TAN"):
+        name = f"frost_Norway_{c}_20261201.txt"
+        assert one[name]
+        assert all(two[name][s].line() == r.line() for s, r in one[name].items())
+
+
+def test_catchup_stops_at_midnight(cfg, monkeypatch):
+    """Intervals only before today; of today the hours without files, at most today_max_hours."""
+    now = dt.datetime(2026, 12, 2, 12, 40)
+    f = _frost_at(cfg, now, lambda u, p: FakeResponse(200, '{"data": {"tseries": []}}'))
+    done = {dt.datetime(2026, 12, 2, h) for h in (0, 1, 3, 10, 11, 12)}
+    monkeypatch.setattr(f, "_lacks_file", lambda h: h not in done)
+    f.hourly(dt.datetime(2026, 11, 29, 13), dt.datetime(2026, 12, 2, 12))
+    times = [p["time"] for _, p in f.http.calls]
+    inst = {t for t in times if "/" not in t}
+    assert inst == {f"2026-12-02T{h:02d}:00:00Z" for h in (2, 4, 5, 6)}
+    long = {t for t in times if "/" in t and t[:10] < "2026-12-02"}
+    assert long and max(t.split("/")[1] for t in long) == "2026-12-01T23:10:00Z"
+    assert "2026-12-01T13:00:00Z/2026-12-01T23:01:00Z" in long
+
+
+def test_lacks_file(cfg):
+    from feedcase.names import hourly_path
+    from feedcase.providers.frost import HOUR_FILES
+    f = Frost(cfg, FakeHttp(route))
+    for c in HOUR_FILES:
+        assert f._lacks_file(H12)
+        p = hourly_path(cfg, "frost", c, H12)
+        p.parent.mkdir(parents=True, exist_ok=True)
+        p.write_text("x")
+    assert not f._lacks_file(H12)
+
+
+def test_today_single_off(cfg):
+    """The switch: false asks the whole day as before."""
+    f = _frost_at(cfg, dt.datetime(2026, 12, 1, 12), route)
+    f.today_single = False
+    f.daily(dt.date(2026, 12, 1), dt.date(2026, 12, 1))
+    assert "2026-12-01T00:00:00Z/2026-12-02T00:00:00Z" in {p["time"] for _, p in f.http.calls}
+
+
+def test_deadline_is_not_split(cfg):
+    """No time left: the run stops at once (no split, no skipped element)."""
+    from feedcase.http import DeadlineError
+
+    def late(url, p):
+        raise DeadlineError("no time left")
+    f = Frost(cfg, FakeHttp(late))
+    with pytest.raises(DeadlineError):
+        f.hourly(H12, H12)
+    assert f.http.requests == 1 and not f.failed_elements

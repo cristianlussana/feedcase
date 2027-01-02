@@ -203,6 +203,7 @@ class Cycle:
         # factories(provider, cfg) -> provider object (tests replace them)
         self.factories = factories or {}
         self.results = []          # (provider, step, status, requests, retries, files, stations, seconds)
+        self.t0 = time.monotonic()  # start of the job (before the wait for the lock): time limit of Frost
         self.catchup_h = None      # country jobs: hours back, longer after a gap (run_country)
 
     def provider(self, name: str):
@@ -234,6 +235,9 @@ class Cycle:
             return make_baltic(name, self.cfg, http, make_dem(self.cfg))
         if name == "frost":
             from .providers.frost import Frost
+            limit = float(self.opt("frost_max_minutes", 0))
+            if limit:                          # minutes after the start of the job
+                http.set_deadline(limit * 60 - (time.monotonic() - self.t0))
             return Frost(self.cfg, http)
         if name == "fmi":
             return make_fmi(self.cfg, http)
@@ -252,7 +256,7 @@ class Cycle:
             status = "ok"
         except Exception as exc:                       # one provider must not stop the others
             log.exception("%s %s %s failed: %s", self.name, provider, label, exc)
-            summary, status = {}, "FAIL"
+            summary, status = dict(getattr(obj, "done", None) or {}), "FAIL"     # what was written before
         http = getattr(obj, "http", None)
         used = [h for h in (http, getattr(obj, "api_http", None)) if h]      # api_http: with a key (ukmo, mf)
         req = sum(getattr(h, "requests", 0) for h in used)
@@ -283,8 +287,7 @@ class Cycle:
         hours = self._hours(nh)
         a, b = hours[0], hours[-1]
         out = {}
-        out["frost"] = self.step("frost", f"hourly {a:%Y-%m-%dT%H}..{b:%Y-%m-%dT%H}",
-                                 lambda p: p.hourly(a, b))
+        # Frost last (2 Jan 2027): a slow or hanging Frost must not stop the other three
         out["fmi"] = self.step("fmi", f"hourly {a:%Y-%m-%dT%H}..{b:%Y-%m-%dT%H}",
                                lambda p: p.hourly(a, b))
         if smhi_period == "latest-hour":
@@ -295,16 +298,22 @@ class Cycle:
             out["dmi"] = self.step("dmi", f"hourly {a:%Y-%m-%dT%H}..{b:%Y-%m-%dT%H}",
                                    lambda p: p.hourly(a, b))
         for prov, summary in out.items():
-            touched = {self._hour_of(path) for path in summary} - {None}
-            t0 = time.monotonic()
-            try:
-                n = aggregate_hours(self.cfg, prov, touched)
-                log.info("%s %s aggregation: %d product-days (%.0f s)", self.name, prov, n,
-                         time.monotonic() - t0)
-            except Exception as exc:
-                log.exception("%s %s aggregation failed: %s", self.name, prov, exc)
-                self.results.append((prov, "aggregation", "FAIL", 0, 0, 0, 0, 0))
+            self._aggregate(prov, summary)
+        out["frost"] = self.step("frost", f"hourly {a:%Y-%m-%dT%H}..{b:%Y-%m-%dT%H}",
+                                 lambda p: p.hourly(a, b))
+        self._aggregate("frost", out["frost"])
         return out
+
+    def _aggregate(self, prov: str, summary: dict):
+        touched = {self._hour_of(path) for path in summary} - {None}
+        t0 = time.monotonic()
+        try:
+            n = aggregate_hours(self.cfg, prov, touched)
+            log.info("%s %s aggregation: %d product-days (%.0f s)", self.name, prov, n,
+                     time.monotonic() - t0)
+        except Exception as exc:
+            log.exception("%s %s aggregation failed: %s", self.name, prov, exc)
+            self.results.append((prov, "aggregation", "FAIL", 0, 0, 0, 0, 0))
 
     @staticmethod
     def _hour_of(path: str):
@@ -520,7 +529,6 @@ class Cycle:
         dmi_days = dmi_days or frost_days
         f0, f1 = (self.D - dt.timedelta(days=k) for k in frost_days)
         m0, m1 = (self.D - dt.timedelta(days=k) for k in fmi_days)
-        self.step("frost", f"daily {f0}..{f1}", lambda p: p.daily(f0, f1))
         self.step("fmi", f"daily {m0}..{m1}", lambda p: p.daily(m0, m1))
         if smhi_period:
             self.step("smhi", f"daily {smhi_period}", lambda p: p.daily(smhi_period))
@@ -530,6 +538,7 @@ class Cycle:
         if pws_days and "pws" in self.cfg.providers:
             w0, w1 = (self.D - dt.timedelta(days=k) for k in pws_days)
             self.step("pws", f"daily {w0}..{w1}", lambda p: p.daily(w0, w1))
+        self.step("frost", f"daily {f0}..{f1}", lambda p: p.daily(f0, f1))      # last, see _hourly
 
     def run_daily(self):
         smhi = "latest-day" if self.H.hour in self.opt("smhi_daily_hours", [7, 12, 20]) else None

@@ -155,7 +155,7 @@ def test_failure_does_not_stop_the_others(cfg):
     calls = []
     rc = Cycle(cfg, "hourly", NOW, factories(calls, failing=("frost",))).run()
     assert rc == 1
-    assert [c[0] for c in calls] == ["frost", "fmi", "smhi", "dmi"]
+    assert [c[0] for c in calls] == ["fmi", "smhi", "dmi", "frost"]
 
 
 def test_lock_wait(cfg, monkeypatch):
@@ -414,3 +414,46 @@ def test_poland(cfg, monkeypatch):
         assert calls[0][3] - calls[0][2] == dt.timedelta(hours=n - 1)
     assert {dt.datetime(2026, 9, 1, 12)} in hours
     assert months[:2] == [dt.date(2026, 9, 1), dt.date(2026, 10, 1)]
+
+
+@pytest.mark.parametrize("name", ["hourly", "catchup", "daily", "dailylate"])
+def test_frost_runs_last(cfg, name):
+    calls = []
+    cfg.sections["compare"]["days_back"] = []
+    Cycle(cfg, name, NOW, factories(calls)).run()
+    order = [c[0] for c in calls]
+    assert {"fmi", "dmi", "frost"} <= set(order) and order[-1] == "frost" and order.count("frost") == 1
+
+
+def test_frost_failure_keeps_what_was_written(cfg):
+    """Frost stops half-way: FAIL and rc 1, but the hours written before are counted and aggregated."""
+    calls, seen = [], []
+    f = factories(calls)
+
+    def frost(c):
+        p = Fake(c, "frost", calls)
+        p.done = {}
+
+        def hourly(a, b):
+            p.done.update(Fake.hourly(p, a, a))
+            raise RuntimeError("no time left")
+        p.hourly = hourly
+        return p
+    f["frost"] = frost
+    cyc = Cycle(cfg, "hourly", NOW, f)
+    agg = cyc._aggregate
+    cyc._aggregate = lambda prov, s: (seen.append((prov, len(s))), agg(prov, s))
+    assert cyc.run() == 1
+    assert ("frost", 1) in seen
+    r = next(r for r in cyc.results if r[0] == "frost")
+    assert r[2] == "FAIL" and r[5] == 1
+
+
+def test_frost_time_limit_counts_from_job_start(cfg, monkeypatch):
+    import feedcase.cycle as cy
+    from feedcase.http import Http
+    monkeypatch.setattr(cy, "make_http", lambda c, p: Http.from_config(c))
+    cyc = Cycle(cfg, "catchup", NOW)
+    cyc.t0 -= 20 * 60                              # 20 minutes waited for the lock
+    assert 19 * 60 < cyc.provider("frost").http._left() <= 20 * 60
+    assert cyc.provider("smhi").http._left() == float("inf")
